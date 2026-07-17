@@ -86,8 +86,9 @@ repomgr status
 | `name` | yes | Unique short identifier - used in commands and the dep graph. |
 | `owner` | resolved | Per-repo override or `settings.owner`. An unresolvable owner is an error. |
 | `repo_name` | no | Remote repo name when it differs from `name`. Defaults to `name`. |
-| `roles` | yes | `["source"]`, `["consumer"]`, or `["source", "consumer"]`. |
+| `roles` | no | `["source"]`, `["consumer"]`, `["source", "consumer"]`, or `[]`. Defaults to `[]` - a plain repo that is only cloned/fetched/pulled. |
 | `auto_merge` | no | `true` to fast-forward merge and push after a successful dep update. Default `false`. |
+| `private` | no | `true` to skip this repo on network commands run with `--skip-private`. Default `false`. `status` always lists it (with a lock marker). |
 | `path` | no | Explicit clone location. Defaults to `base_path/name`. |
 | `test_cmd` | no | Per-repo test command. Defaults to `settings.default_test_cmd`. |
 
@@ -99,7 +100,10 @@ and is read-only - there is no `remote` field to set.
 - `source` - the repo produces versioned releases (tags) that other repos pin.
 - `consumer` - the repo has git-sourced deps in its `pyproject.toml` pointing at tracked source repos.
 
-A mid-layer repo that both produces and consumes can have both roles.
+A mid-layer repo that both produces and consumes can have both roles. A repo
+with **no** roles (`roles = []`, or the key omitted) is a plain repo - dotfiles,
+bootstrap, notes - that repomgr only clones, fetches, and fast-forwards; it is
+never tested, tagged, or dep-updated.
 
 ---
 
@@ -134,14 +138,16 @@ This command is read-only - it never modifies any repo.
 repomgr fetch
 ```
 
-Runs `git fetch` on every tracked repo. After fetching, if a repo meets all of the following conditions, it is fast-forward merged automatically:
+Runs `git fetch` on every tracked repo. After fetching, if a repo meets all of the following conditions, its **checked-out branch** is fast-forwarded to its upstream automatically:
 
-- `auto_merge = true` in `repos.toml`
-- Currently on the `main` branch
+- The branch is not detached (not a bare `HEAD`)
+- The branch has a configured upstream
 - Working tree is clean
-- Local and remote have not diverged
+- The branch and its upstream have not diverged
 
-Repos that fail any condition are fetched but not merged; a note is printed. Failures on individual repos are logged as warnings and do not stop the others.
+This works on whatever branch is checked out (`main`, `master`, or any tracking branch) and is not gated on `auto_merge` (which now only affects `update-deps`). Repos that fail any condition are fetched but not merged; a note is printed. Failures on individual repos are logged as warnings and do not stop the others.
+
+Pass `--skip-private` to skip repos marked `private = true` (useful for an unattended run without credentials for private remotes). The same flag is available on `clone-missing` and `update-deps`.
 
 ---
 

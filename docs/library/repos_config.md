@@ -59,7 +59,11 @@ RepomgrTomlConfig
 - `source` - the repo produces artifacts consumed by others.
 - `consumer` - the repo depends on git-sourced artifacts from other repos.
 
-A repo can have both roles simultaneously.
+A repo can have both roles simultaneously, or **none**: `roles = []` (or an
+omitted `roles` key) is valid and marks a plain repo - dotfiles, bootstrap, a
+notes repo - that repomgr only clones, fetches, and fast-forwards. Such a repo
+is never tested, tagged, or dep-updated, because every role-gated flow checks
+for the relevant role first.
 
 ### Transport
 
@@ -95,8 +99,9 @@ A repo can have both roles simultaneously.
 | `name` | yes | Unique short identifier; default local clone dir and remote repo name. |
 | `owner` | resolved | Per-repo override or `settings.owner`. An unresolvable owner is an error. |
 | `repo_name` | no | Remote repo name when it differs from `name`; defaults to `name`. |
-| `roles` | yes | Non-empty list of `Role` values. |
+| `roles` | no (`[]`) | List of `Role` values; may be empty. An empty list means the repo is only cloned/fetched/pulled - never tested, tagged, or dep-updated. |
 | `auto_merge` | no (false) | Merge dependency updates automatically on success. |
+| `private` | no (false) | Marks the repo so network commands run with `--skip-private` skip it. `status` always lists it (with a lock marker). |
 | `test_cmd` | resolved | Per-repo override or `settings.default_test_cmd`. |
 | `path` | resolved | Explicit override or `settings.base_path / name`. |
 | `deps` | populated later | Git-sourced dependency names; filled by `deps.py`. |
@@ -145,12 +150,12 @@ lib = cfg.repos_by_name["llm-core"]
 - `FileNotFoundError` - if the TOML file does not exist.
 - `tomllib.TOMLDecodeError` - if the file content is not valid TOML.
 - `pydantic.ValidationError` - if the content does not match the schema
-  (e.g. empty `roles`, duplicate repo names, an unknown `transport` value).
+  (e.g. duplicate repo names, an unknown `transport` value).
 - `OwnerNotResolvedError` - if a repo has no `owner` and `settings.owner` is
   unset.
 
 ## Validation rules
 
 - `name` must not be empty.
-- `roles` must contain at least one value.
+- `roles` is optional and may be empty (defaults to `[]`).
 - Repo names must be unique across the entire config.

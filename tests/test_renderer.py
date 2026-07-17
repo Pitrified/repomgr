@@ -137,6 +137,24 @@ def test_render_status_with_deps_behind() -> None:
     assert "llm-core" in output
 
 
+def test_render_status_private_marker() -> None:
+    """A private repo shows the lock marker next to its name."""
+    con, buf = _console()
+    row = _green_row("secret-repo")
+    row.private = True
+    render_status([row], console=con)
+    output = buf.getvalue()
+    assert "secret-repo 🔒" in output
+
+
+def test_render_status_public_no_marker() -> None:
+    """A non-private repo shows no lock marker."""
+    con, buf = _console()
+    render_status([_green_row("open-repo")], console=con)
+    output = buf.getvalue()
+    assert "🔒" not in output
+
+
 def test_render_status_never_fetched() -> None:
     """Repos never fetched show 'never' in the Last Fetch column."""
     con, buf = _console()

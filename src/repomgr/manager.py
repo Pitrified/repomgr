@@ -41,9 +41,39 @@ from repomgr.state import StateStore
 # ---------------------------------------------------------------------------
 
 
+def select_repos(
+    config: RepomgrTomlConfig, *, skip_private: bool
+) -> list[RepoConfig]:
+    """Return the repos a network command should act on.
+
+    When *skip_private* is ``True``, repos marked ``private`` are dropped and
+    each is logged so a credential-less run is legible rather than silently
+    short.  When ``False`` every repo is returned unchanged.
+
+    Args:
+        config: Loaded repos config with all repo definitions.
+        skip_private: Exclude private repos when ``True``.
+
+    Returns:
+        The list of repos to process.
+    """
+    if not skip_private:
+        return list(config.repos)
+
+    selected: list[RepoConfig] = []
+    for repo in config.repos:
+        if repo.private:
+            lg.info("skipping private repo {}", repo.name)
+            continue
+        selected.append(repo)
+    return selected
+
+
 def fetch_all(
     config: RepomgrTomlConfig,
     store: StateStore,
+    *,
+    skip_private: bool = False,
 ) -> None:
     """Fetch all repos, auto-merge where configured, and display results.
 
@@ -51,8 +81,9 @@ def fetch_all(
 
     1. Skips with a warning if the local clone is missing.
     2. Runs ``git fetch`` and updates persisted state.
-    3. Fast-forwards local ``main`` when ``auto_merge=True`` and the working
-       tree is clean and not diverged.
+    3. Fast-forwards the checked-out branch to its resolved upstream whenever
+       the working tree is clean, the branch is not diverged, and an upstream
+       exists (skipped for detached HEAD or an upstream-less local branch).
     4. Renders the fetch result to stdout.
     5. Writes updated state to disk.
 
@@ -62,8 +93,9 @@ def fetch_all(
     Args:
         config: Loaded repos config with all repo definitions.
         store: State store for reading and persisting fetch results.
+        skip_private: Skip repos marked ``private`` (opt-in, network command).
     """
-    for repo in config.repos:
+    for repo in select_repos(config, skip_private=skip_private):
         if not repo.path.exists():
             lg.warning("skipping {} - not on disk", repo.name)
             continue
@@ -78,14 +110,16 @@ def fetch_all(
             except GitError:
                 lg.debug("could not read main SHA for {}", repo.name)
 
+            branch = git.current_branch(repo.path)
+            upstream = git.upstream_branch(repo.path)
             if (
-                repo.auto_merge
-                and git.current_branch(repo.path) == "main"
+                branch != "HEAD"
+                and upstream is not None
                 and git.is_clean(repo.path)
-                and not git.has_diverged(repo.path)
+                and not git.has_diverged(repo.path, branch, upstream)
             ):
-                git.fast_forward(repo.path)
-                lg.info("fast-forwarded {}", repo.name)
+                git.merge_ff_only(repo.path, upstream)
+                lg.info("fast-forwarded {} ({} -> {})", repo.name, branch, upstream)
 
             render_fetch_result(repo.name, result)
             store.save(state)
@@ -94,7 +128,11 @@ def fetch_all(
             lg.warning("skipping {}: {}", repo.name, e)
 
 
-def clone_missing(config: RepomgrTomlConfig) -> None:
+def clone_missing(
+    config: RepomgrTomlConfig,
+    *,
+    skip_private: bool = False,
+) -> None:
     """Clone repos that are not yet on disk.
 
     Existing clones are silently skipped.  Clone failures are rendered
@@ -102,8 +140,9 @@ def clone_missing(config: RepomgrTomlConfig) -> None:
 
     Args:
         config: Loaded repos config with all repo definitions.
+        skip_private: Skip repos marked ``private`` (opt-in, network command).
     """
-    for repo in config.repos:
+    for repo in select_repos(config, skip_private=skip_private):
         if repo.path.exists():
             lg.debug("skipping {} - already on disk", repo.name)
             continue
@@ -148,7 +187,7 @@ def status_all(
 
         if not repo.path.exists():
             live = LiveRepoStatus(repo_exists=False)
-            health = compute_health(repo, state, live)
+            health = compute_health(state, live)
             rows.append(
                 StatusRow(
                     name=repo.name,
@@ -158,6 +197,7 @@ def status_all(
                     is_behind=False,
                     is_ahead=False,
                     state=state,
+                    private=repo.private,
                 )
             )
             continue
@@ -165,9 +205,15 @@ def status_all(
         try:
             state = _enrich_fetch_time(state, repo.path)
             branch = git.current_branch(repo.path)
+            upstream = git.upstream_branch(repo.path)
             clean = git.is_clean(repo.path)
-            behind = git.is_behind_remote(repo.path)
-            ahead = git.is_ahead_of_remote(repo.path)
+            if upstream is None:
+                # No upstream (purely local branch or detached HEAD): there is
+                # nothing to compare against, so behind/ahead are both false.
+                behind = ahead = False
+            else:
+                behind = git.is_behind_remote(repo.path, branch, upstream)
+                ahead = git.is_ahead_of_remote(repo.path, branch, upstream)
             diverged = behind and ahead
 
             unreleased = False
@@ -205,7 +251,7 @@ def status_all(
             if Role.CONSUMER in repo.roles:
                 deps_behind = _gather_deps_behind(repo, config)
 
-            health = compute_health(repo, state, live, deps_behind)
+            health = compute_health(state, live, deps_behind)
             rows.append(
                 StatusRow(
                     name=repo.name,
@@ -216,6 +262,7 @@ def status_all(
                     is_ahead=ahead,
                     state=state,
                     deps_behind=deps_behind,
+                    private=repo.private,
                 )
             )
 

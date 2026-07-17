@@ -46,6 +46,7 @@ class StatusRow:
         live: Current git status captured at check time.
         state: Persisted runtime state from ``StateStore``.
         deps_behind: Names of tracked deps with newer tags available.
+        private: Whether the repo is marked private (shown with a lock marker).
     """
 
     name: str
@@ -56,6 +57,7 @@ class StatusRow:
     is_ahead: bool
     state: RepoState
     deps_behind: list[str] = field(default_factory=list)
+    private: bool = False
 
 
 @dataclass
@@ -139,8 +141,9 @@ def render_status(rows: list[StatusRow], *, console: Console | None = None) -> N
 
     for row in rows:
         deps_cell = ", ".join(row.deps_behind) if row.deps_behind else "-"
+        name_cell = f"{row.name} 🔒" if row.private else row.name
         table.add_row(
-            row.name,
+            name_cell,
             _health_text(row.health),
             row.branch or "-",
             _bool_cell(value=row.is_clean),

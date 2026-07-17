@@ -394,6 +394,7 @@ def update_deps(
     dry_run: bool = False,
     no_tests: bool = False,
     repo_name: str | None = None,
+    skip_private: bool = False,
 ) -> None:
     """Run the dependency update flow across consumer repos.
 
@@ -424,6 +425,8 @@ def update_deps(
         dry_run: Log what would change without making any writes.
         no_tests: Skip the test suite and merge unconditionally.
         repo_name: When given, only process this single repo by name.
+        skip_private: Skip repos marked ``private`` (opt-in); this flow fetches
+            and pushes, so it is treated as a network command.
 
     Raises:
         UnknownRepoError: If *repo_name* is not present in the config.
@@ -442,6 +445,9 @@ def update_deps(
         if repo_conf is None:
             continue
         if Role.CONSUMER not in repo_conf.roles:
+            continue
+        if skip_private and repo_conf.private:
+            lg.info("skipping private repo {}", name)
             continue
         result = _update_repo(
             repo_conf,

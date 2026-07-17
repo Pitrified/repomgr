@@ -124,9 +124,15 @@ class RepoConfig(BaseModel):
             Git transport used to build ``remote``.  Resolved by
             ``load_config()`` from ``settings.transport``.
         roles:
-            One or more roles: ``source`` and/or ``consumer``.
+            Zero or more roles: ``source`` and/or ``consumer``.  Defaults to an
+            empty list, which is the natural config for a non-Python repo
+            (dotfiles/bootstrap): it is only cloned, fetched, and pulled, never
+            tested, tagged, or dep-updated.
         auto_merge:
             Whether to auto-merge dependency updates on success.
+        private:
+            When ``True``, the repo is excluded from network commands run with
+            ``--skip-private`` (it still always appears in ``status``).
         test_cmd:
             Command to run the test suite.  Resolved by ``load_config()``
             from a per-repo override or the global ``default_test_cmd``.
@@ -146,8 +152,9 @@ class RepoConfig(BaseModel):
     repo_name: str | None = None
     host: str = "github.com"
     transport: Transport = Transport.SSH
-    roles: list[Role]
+    roles: list[Role] = Field(default_factory=list)
     auto_merge: bool = False
+    private: bool = False
     test_cmd: str
     path: Path
     deps: list[str] = Field(default_factory=list)
@@ -168,14 +175,6 @@ class RepoConfig(BaseModel):
         if self.transport is Transport.SSH:
             return f"git@{self.host}:{self.owner}/{repo}.git"
         return f"https://{self.host}/{self.owner}/{repo}.git"
-
-    @field_validator("roles")
-    @classmethod
-    def _roles_not_empty(cls, v: list[Role]) -> list[Role]:
-        if not v:
-            msg = "roles must not be empty"
-            raise ValueError(msg)
-        return v
 
     @field_validator("path", mode="before")
     @classmethod

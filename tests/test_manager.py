@@ -20,6 +20,7 @@ from repomgr.git import GitError
 from repomgr.health import HealthStatus
 from repomgr.manager import clone_missing
 from repomgr.manager import fetch_all
+from repomgr.manager import select_repos
 from repomgr.manager import stale_branches
 from repomgr.manager import status_all
 from repomgr.state import StateStore
@@ -36,6 +37,7 @@ def _make_repo(
     roles: list[Role] | None = None,
     auto_merge: bool = False,
     on_disk: bool = True,
+    private: bool = False,
 ) -> RepoConfig:
     path = tmp_path / name
     if on_disk:
@@ -45,6 +47,7 @@ def _make_repo(
         owner="user",
         roles=roles or [Role.SOURCE],
         auto_merge=auto_merge,
+        private=private,
         test_cmd="uv run pytest",
         path=path,
     )
@@ -71,12 +74,64 @@ def two_repos(tmp_path: Path) -> tuple[RepomgrTomlConfig, StateStore]:
 
 
 # ---------------------------------------------------------------------------
+# select_repos
+# ---------------------------------------------------------------------------
+
+
+class TestSelectRepos:
+    """Tests for select_repos()."""
+
+    def test_includes_all_by_default(self, tmp_path: Path) -> None:
+        """Without skip_private, every repo is returned."""
+        public = _make_repo("public", tmp_path)
+        private = _make_repo("private", tmp_path, private=True)
+        config = _make_config([public, private], tmp_path)
+
+        selected = select_repos(config, skip_private=False)
+
+        assert [r.name for r in selected] == ["public", "private"]
+
+    def test_skips_private_when_requested(self, tmp_path: Path) -> None:
+        """With skip_private, private repos are dropped."""
+        public = _make_repo("public", tmp_path)
+        private = _make_repo("private", tmp_path, private=True)
+        config = _make_config([public, private], tmp_path)
+
+        selected = select_repos(config, skip_private=True)
+
+        assert [r.name for r in selected] == ["public"]
+
+
+# ---------------------------------------------------------------------------
 # fetch_all
 # ---------------------------------------------------------------------------
 
 
 class TestFetchAll:
     """Tests for fetch_all()."""
+
+    def test_fetch_all_skip_private(self, tmp_path: Path) -> None:
+        """A private repo is not fetched when skip_private is set."""
+        public = _make_repo("public", tmp_path)
+        private = _make_repo("private", tmp_path, private=True)
+        config = _make_config([public, private], tmp_path)
+        store = StateStore(tmp_path / "repos.state.json")
+
+        fetch_mock = MagicMock(return_value=FetchResult())
+
+        with (
+            patch("repomgr.manager.git.fetch", fetch_mock),
+            patch("repomgr.manager.git.get_main_sha", return_value="sha1"),
+            patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
+            patch("repomgr.manager.git.is_clean", return_value=True),
+            patch("repomgr.manager.git.has_diverged", return_value=False),
+            patch("repomgr.manager.git.merge_ff_only"),
+            patch("repomgr.manager.render_fetch_result"),
+        ):
+            fetch_all(config, store, skip_private=True)
+
+        fetch_mock.assert_called_once_with(public.path)
 
     def test_fetch_all_updates_state(
         self,
@@ -90,9 +145,10 @@ class TestFetchAll:
             patch("repomgr.manager.git.fetch", return_value=fetch_result),
             patch("repomgr.manager.git.get_main_sha", return_value="abc123"),
             patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
             patch("repomgr.manager.git.is_clean", return_value=True),
             patch("repomgr.manager.git.has_diverged", return_value=False),
-            patch("repomgr.manager.git.fast_forward"),
+            patch("repomgr.manager.git.merge_ff_only"),
             patch("repomgr.manager.render_fetch_result"),
         ):
             fetch_all(config, store)
@@ -102,48 +158,100 @@ class TestFetchAll:
         assert state_a.last_seen_main_sha == "abc123"
         assert state_a.new_tags_since_last_fetch == ["v1.1.0"]
 
-    def test_fetch_all_auto_merge(
+    def test_fetch_all_fast_forwards_clean_branch(
         self,
         two_repos: tuple[RepomgrTomlConfig, StateStore],
     ) -> None:
-        """fast_forward is called for repo-b which has auto_merge=True."""
+        """Every clean, non-diverged repo is fast-forwarded to its upstream.
+
+        No longer gated on auto_merge, so both repos fast-forward.
+        """
         config, store = two_repos
-        fast_forward_mock = MagicMock()
+        merge_mock = MagicMock()
 
         with (
             patch("repomgr.manager.git.fetch", return_value=FetchResult()),
             patch("repomgr.manager.git.get_main_sha", return_value="sha1"),
-            patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.current_branch", return_value="master"),
+            patch(
+                "repomgr.manager.git.upstream_branch", return_value="origin/master"
+            ),
             patch("repomgr.manager.git.is_clean", return_value=True),
             patch("repomgr.manager.git.has_diverged", return_value=False),
-            patch("repomgr.manager.git.fast_forward", fast_forward_mock),
+            patch("repomgr.manager.git.merge_ff_only", merge_mock),
             patch("repomgr.manager.render_fetch_result"),
         ):
             fetch_all(config, store)
 
-        # repo-b has auto_merge=True; repo-a does not
-        fast_forward_mock.assert_called_once_with(config.repos[1].path)
+        assert merge_mock.call_count == 2
+        merge_mock.assert_any_call(config.repos[0].path, "origin/master")
+        merge_mock.assert_any_call(config.repos[1].path, "origin/master")
 
-    def test_fetch_all_skip_auto_merge_dirty(
+    def test_fetch_all_skip_ff_dirty(
         self,
         two_repos: tuple[RepomgrTomlConfig, StateStore],
     ) -> None:
-        """fast_forward is not called when working tree is dirty."""
+        """merge_ff_only is not called when the working tree is dirty."""
         config, store = two_repos
-        fast_forward_mock = MagicMock()
+        merge_mock = MagicMock()
 
         with (
             patch("repomgr.manager.git.fetch", return_value=FetchResult()),
             patch("repomgr.manager.git.get_main_sha", return_value="sha1"),
             patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
             patch("repomgr.manager.git.is_clean", return_value=False),
             patch("repomgr.manager.git.has_diverged", return_value=False),
-            patch("repomgr.manager.git.fast_forward", fast_forward_mock),
+            patch("repomgr.manager.git.merge_ff_only", merge_mock),
             patch("repomgr.manager.render_fetch_result"),
         ):
             fetch_all(config, store)
 
-        fast_forward_mock.assert_not_called()
+        merge_mock.assert_not_called()
+
+    def test_fetch_all_skip_ff_no_upstream(
+        self,
+        two_repos: tuple[RepomgrTomlConfig, StateStore],
+    ) -> None:
+        """A branch with no upstream is fetched but never fast-forwarded."""
+        config, store = two_repos
+        merge_mock = MagicMock()
+
+        with (
+            patch("repomgr.manager.git.fetch", return_value=FetchResult()),
+            patch("repomgr.manager.git.get_main_sha", return_value="sha1"),
+            patch("repomgr.manager.git.current_branch", return_value="local-only"),
+            patch("repomgr.manager.git.upstream_branch", return_value=None),
+            patch("repomgr.manager.git.is_clean", return_value=True),
+            patch("repomgr.manager.git.has_diverged", return_value=False),
+            patch("repomgr.manager.git.merge_ff_only", merge_mock),
+            patch("repomgr.manager.render_fetch_result"),
+        ):
+            fetch_all(config, store)
+
+        merge_mock.assert_not_called()
+
+    def test_fetch_all_skip_ff_detached_head(
+        self,
+        two_repos: tuple[RepomgrTomlConfig, StateStore],
+    ) -> None:
+        """A detached HEAD is fetched but never fast-forwarded."""
+        config, store = two_repos
+        merge_mock = MagicMock()
+
+        with (
+            patch("repomgr.manager.git.fetch", return_value=FetchResult()),
+            patch("repomgr.manager.git.get_main_sha", return_value="sha1"),
+            patch("repomgr.manager.git.current_branch", return_value="HEAD"),
+            patch("repomgr.manager.git.upstream_branch", return_value=None),
+            patch("repomgr.manager.git.is_clean", return_value=True),
+            patch("repomgr.manager.git.has_diverged", return_value=False),
+            patch("repomgr.manager.git.merge_ff_only", merge_mock),
+            patch("repomgr.manager.render_fetch_result"),
+        ):
+            fetch_all(config, store)
+
+        merge_mock.assert_not_called()
 
     def test_fetch_all_skip_missing_repo(
         self,
@@ -161,9 +269,10 @@ class TestFetchAll:
             patch("repomgr.manager.git.fetch", fetch_mock),
             patch("repomgr.manager.git.get_main_sha", return_value="sha1"),
             patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
             patch("repomgr.manager.git.is_clean", return_value=True),
             patch("repomgr.manager.git.has_diverged", return_value=False),
-            patch("repomgr.manager.git.fast_forward"),
+            patch("repomgr.manager.git.merge_ff_only"),
             patch("repomgr.manager.render_fetch_result"),
         ):
             fetch_all(config, store)
@@ -189,9 +298,10 @@ class TestFetchAll:
             patch("repomgr.manager.git.fetch", side_effect=_fail_first),
             patch("repomgr.manager.git.get_main_sha", return_value="sha1"),
             patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
             patch("repomgr.manager.git.is_clean", return_value=True),
             patch("repomgr.manager.git.has_diverged", return_value=False),
-            patch("repomgr.manager.git.fast_forward"),
+            patch("repomgr.manager.git.merge_ff_only"),
             patch("repomgr.manager.render_fetch_result", render_mock),
         ):
             fetch_all(config, store)
@@ -282,6 +392,7 @@ class TestStatusAll:
 
         with (
             patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
             patch("repomgr.manager.git.is_clean", return_value=True),
             patch("repomgr.manager.git.is_behind_remote", return_value=False),
             patch("repomgr.manager.git.is_ahead_of_remote", return_value=False),
@@ -324,6 +435,7 @@ class TestStatusAll:
 
         with (
             patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
             patch("repomgr.manager.git.is_clean", return_value=True),
             patch("repomgr.manager.git.is_behind_remote", return_value=False),
             patch("repomgr.manager.git.is_ahead_of_remote", return_value=False),
@@ -347,6 +459,7 @@ class TestStatusAll:
 
         with (
             patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
             patch("repomgr.manager.git.is_clean", return_value=True),
             patch("repomgr.manager.git.is_behind_remote", return_value=True),
             patch("repomgr.manager.git.is_ahead_of_remote", return_value=False),
@@ -356,6 +469,32 @@ class TestStatusAll:
 
         rows = render_mock.call_args[0][0]
         assert rows[0].is_behind is True
+
+    def test_status_all_marks_private_rows(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Private repos are always listed with private=True on the row."""
+        public = _make_repo("public", tmp_path)
+        private = _make_repo("private", tmp_path, private=True)
+        config = _make_config([public, private], tmp_path)
+        store = StateStore(tmp_path / "repos.state.json")
+
+        render_mock = MagicMock()
+
+        with (
+            patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
+            patch("repomgr.manager.git.is_clean", return_value=True),
+            patch("repomgr.manager.git.is_behind_remote", return_value=False),
+            patch("repomgr.manager.git.is_ahead_of_remote", return_value=False),
+            patch("repomgr.manager.render_status", render_mock),
+        ):
+            status_all(config, store, dep_graph={})
+
+        rows = {r.name: r for r in render_mock.call_args[0][0]}
+        assert rows["public"].private is False
+        assert rows["private"].private is True
 
     def test_status_all_git_error_skips_repo(
         self,
@@ -372,6 +511,7 @@ class TestStatusAll:
 
         with (
             patch("repomgr.manager.git.current_branch", side_effect=_branch_side),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
             patch("repomgr.manager.git.is_clean", return_value=True),
             patch("repomgr.manager.git.is_behind_remote", return_value=False),
             patch("repomgr.manager.git.is_ahead_of_remote", return_value=False),

@@ -456,8 +456,8 @@ def test_duplicate_repo_names_raises(tmp_path: Path) -> None:
         load_config(toml_path)
 
 
-def test_empty_roles_raises(tmp_path: Path) -> None:
-    """ValidationError is raised when roles list is empty."""
+def test_empty_roles_allowed(tmp_path: Path) -> None:
+    """An explicit empty roles list is accepted (non-Python repo)."""
     toml_path = _write_toml(
         tmp_path,
         """
@@ -468,8 +468,49 @@ def test_empty_roles_raises(tmp_path: Path) -> None:
         """,
     )
 
-    with pytest.raises(ValidationError, match="roles must not be empty"):
-        load_config(toml_path)
+    cfg = load_config(toml_path)
+
+    assert cfg.repos[0].roles == []
+
+
+def test_roles_omitted_defaults_empty(tmp_path: Path) -> None:
+    """A repo with no roles key defaults to an empty roles list."""
+    toml_path = _write_toml(
+        tmp_path,
+        """
+        [[repo]]
+        name  = "dotfiles"
+        owner = "user"
+        """,
+    )
+
+    cfg = load_config(toml_path)
+
+    assert cfg.repos[0].roles == []
+
+
+def test_private_round_trip(tmp_path: Path) -> None:
+    """``private`` defaults to False and round-trips when set to true."""
+    toml_path = _write_toml(
+        tmp_path,
+        """
+        [[repo]]
+        name    = "public-repo"
+        owner   = "user"
+        roles   = ["source"]
+
+        [[repo]]
+        name    = "secret-repo"
+        owner   = "user"
+        roles   = ["source"]
+        private = true
+        """,
+    )
+
+    cfg = load_config(toml_path)
+
+    assert cfg.repos_by_name["public-repo"].private is False
+    assert cfg.repos_by_name["secret-repo"].private is True
 
 
 def test_empty_name_raises(tmp_path: Path) -> None:

@@ -137,19 +137,27 @@ def status(
 @app.command()
 def fetch(
     config_path: Path = _CONFIG_OPTION,
+    skip_private: Annotated[
+        bool,
+        typer.Option("--skip-private", help="Skip repos marked private."),
+    ] = False,
 ) -> None:
     """Fetch all repos, auto-merge where configured."""
     config, store, _dep_graph = _load(config_path)
-    manager.fetch_all(config, store)
+    manager.fetch_all(config, store, skip_private=skip_private)
 
 
 @app.command()
 def clone_missing(
     config_path: Path = _CONFIG_OPTION,
+    skip_private: Annotated[
+        bool,
+        typer.Option("--skip-private", help="Skip repos marked private."),
+    ] = False,
 ) -> None:
     """Clone repos not present on disk."""
     config, _store, _dep_graph = _load(config_path)
-    manager.clone_missing(config)
+    manager.clone_missing(config, skip_private=skip_private)
 
 
 @app.command()
@@ -167,6 +175,10 @@ def update_deps(
         str | None,
         typer.Option("--repo", "-r", help="Update only this repo."),
     ] = None,
+    skip_private: Annotated[
+        bool,
+        typer.Option("--skip-private", help="Skip repos marked private."),
+    ] = False,
 ) -> None:
     """Update git dependencies across consumer repos."""
     try:
@@ -178,6 +190,7 @@ def update_deps(
             dry_run=dry_run,
             no_tests=no_tests,
             repo_name=repo,
+            skip_private=skip_private,
         )
     except update_mod.UnknownRepoError as exc:
         lg.error("{}", exc)

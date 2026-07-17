@@ -40,9 +40,10 @@ transport = "ssh"
 # ---------------------------------------------------------------------------
 # [[repo]] - one entry per tracked repository
 # ---------------------------------------------------------------------------
-# Required fields: name, roles
-# Optional: owner (overrides settings.owner), repo_name (remote name when it
-#           differs from name), auto_merge, path, test_cmd
+# Required fields: name
+# Optional: roles (defaults to []), owner (overrides settings.owner), repo_name
+#           (remote name when it differs from name), auto_merge, private, path,
+#           test_cmd
 # The clone URL is derived from transport/host/owner/repo_name - never set a
 # remote URL directly.
 
@@ -97,3 +98,25 @@ path  = "~/projects/legacy"
 name  = "mid-layer"
 roles = ["source", "consumer"]
 auto_merge = true
+
+
+# --- Plain repo: no roles (dotfiles, bootstrap, notes) ---------------------
+# A repo with no roles is only cloned, fetched, and fast-forwarded - never
+# tested, tagged, or dep-updated. `roles` defaults to [], so it can be omitted
+# entirely. This is the natural shape for a non-Python repo.
+
+[[repo]]
+name = "dotfiles"
+# roles = []   # implied; a plain repo needs nothing beyond name (+ owner)
+
+
+# --- Private repo: excluded from network commands with --skip-private ------
+# `private = true` marks a repo so that `fetch --skip-private`,
+# `clone-missing --skip-private`, and `update-deps --skip-private` skip it
+# (useful for an unattended run without credentials for private remotes).
+# `status` always lists it, with a lock marker.
+
+[[repo]]
+name    = "secret-notes"
+roles   = []
+private = true

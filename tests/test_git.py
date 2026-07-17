@@ -25,6 +25,7 @@ from repomgr.git import list_stale_branches
 from repomgr.git import list_tags
 from repomgr.git import push
 from repomgr.git import repo_exists
+from repomgr.git import upstream_branch
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -163,6 +164,14 @@ def test_clone(tmp_path: Path, git_repo: Path) -> None:
     clone(str(git_repo), dest)
     assert repo_exists(dest)
     assert (dest / "README.md").exists()
+
+
+def test_clone_creates_missing_parent(tmp_path: Path, git_repo: Path) -> None:
+    """Clone into a destination whose parent does not yet exist."""
+    dest = tmp_path / "missing" / "parent" / "cloned"
+    assert not dest.parent.exists()
+    clone(str(git_repo), dest)
+    assert repo_exists(dest)
 
 
 # ---------------------------------------------------------------------------
@@ -315,6 +324,22 @@ def test_fast_forward(tmp_path: Path, git_repo_with_remote: tuple[Path, Path]) -
     fast_forward(local)
 
     assert (local / "extra.txt").exists()
+
+
+# ---------------------------------------------------------------------------
+# upstream_branch
+# ---------------------------------------------------------------------------
+
+
+def test_upstream_branch_resolved(git_repo_with_remote: tuple[Path, Path]) -> None:
+    """Return the tracking ref for a branch cloned from a remote."""
+    local, _bare = git_repo_with_remote
+    assert upstream_branch(local) == "origin/main"
+
+
+def test_upstream_branch_none_without_remote(git_repo: Path) -> None:
+    """Return None for a branch with no configured upstream."""
+    assert upstream_branch(git_repo) is None
 
 
 # ---------------------------------------------------------------------------

@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from dataclasses import field
 from enum import StrEnum
 
-from repomgr.config.repos_config import RepoConfig
 from repomgr.state import RepoState
 
 # ---------------------------------------------------------------------------
@@ -88,7 +87,6 @@ class HealthReport:
 
 
 def _collect_yellow_reasons(
-    config: RepoConfig,
     state: RepoState,
     live: LiveRepoStatus,
     deps_behind: list[str] | None,
@@ -96,7 +94,6 @@ def _collect_yellow_reasons(
     """Return all YELLOW reason strings for a live repo.
 
     Args:
-        config: Repo configuration from ``repos.toml``.
         state: Persisted state from ``StateStore``.
         live: Current git status gathered at check time.
         deps_behind: Names of tracked deps with newer tags available.
@@ -106,17 +103,17 @@ def _collect_yellow_reasons(
     """
     reasons: list[str] = []
 
-    if live.branch and live.branch != "main":
-        reasons.append(f"on branch {live.branch}, not main")
+    if live.branch and live.branch not in ("main", "master"):
+        reasons.append(f"on branch {live.branch}")
 
     if not live.is_clean:
         reasons.append("uncommitted changes")
 
-    if live.is_behind and not config.auto_merge:
-        reasons.append("behind origin/main")
+    if live.is_behind:
+        reasons.append("behind upstream")
 
     if live.is_ahead:
-        reasons.append("ahead of origin/main (unpushed commits)")
+        reasons.append("ahead of upstream (unpushed commits)")
 
     if live.has_unreleased_commits:
         reasons.append("unreleased commits since last tag")
@@ -140,7 +137,6 @@ def _collect_yellow_reasons(
 
 
 def compute_health(
-    config: RepoConfig,
     state: RepoState,
     live: LiveRepoStatus,
     deps_behind: list[str] | None = None,
@@ -153,7 +149,6 @@ def compute_health(
     collected before deriving the final status.
 
     Args:
-        config: Repo configuration from ``repos.toml``.
         state: Persisted state from ``StateStore``.
         live: Current git status gathered at check time.
         deps_behind: Names of tracked deps with newer tags available.
@@ -167,9 +162,9 @@ def compute_health(
 
     red_reasons: list[str] = []
     if live.has_diverged:
-        red_reasons.append("diverged from origin/main")
+        red_reasons.append("diverged from upstream")
 
-    yellow_reasons = _collect_yellow_reasons(config, state, live, deps_behind)
+    yellow_reasons = _collect_yellow_reasons(state, live, deps_behind)
 
     if red_reasons:
         return HealthReport(

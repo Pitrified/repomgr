@@ -119,6 +119,31 @@ def current_branch(cwd: Path) -> str:
     return _run_git(cwd, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
 
 
+def upstream_branch(cwd: Path) -> str | None:
+    """Return the upstream tracking ref for HEAD, or ``None`` when there is none.
+
+    Resolves the configured upstream (eg ``origin/main`` or ``origin/master``)
+    for the currently checked-out branch via
+    ``git rev-parse --abbrev-ref --symbolic-full-name @{u}``.  This is the
+    branch-agnostic way to find the remote counterpart, since not every repo
+    tracks ``origin/main``.
+
+    Args:
+        cwd: Root of the git repository.
+
+    Returns:
+        The upstream ref (eg ``"origin/main"``), or ``None`` when the branch has
+        no upstream configured or HEAD is detached.
+    """
+    try:
+        result = _run_git(
+            cwd, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"
+        )
+    except GitError:
+        return None
+    return result.stdout.strip() or None
+
+
 def is_clean(cwd: Path) -> bool:
     """Return ``True`` if the working tree has no uncommitted changes.
 
@@ -135,16 +160,21 @@ def is_clean(cwd: Path) -> bool:
     return result.stdout.strip() == ""
 
 
-def is_behind_remote(cwd: Path, branch: str = "main") -> bool:
+def is_behind_remote(
+    cwd: Path, branch: str = "main", upstream: str | None = None
+) -> bool:
     """Return ``True`` if the local branch is behind its remote tracking branch.
 
-    Runs ``git fetch --dry-run`` is NOT called here; callers should have
-    already fetched.  This compares ``<branch>`` against
-    ``origin/<branch>`` using ``git rev-list``.
+    ``git fetch`` is NOT called here; callers should have already fetched.  This
+    compares ``<branch>`` against its remote counterpart using ``git rev-list``.
+    When *upstream* is given it is used as the remote ref (as resolved by
+    ``upstream_branch``); otherwise it defaults to ``origin/<branch>``.
 
     Args:
         cwd: Root of the git repository.
-        branch: Branch name to check (default ``"main"``).
+        branch: Local branch name to check (default ``"main"``).
+        upstream: Remote ref to compare against.  Defaults to
+            ``origin/<branch>`` when ``None``.
 
     Returns:
         ``True`` if there are commits on the remote not yet on the local branch.
@@ -152,16 +182,21 @@ def is_behind_remote(cwd: Path, branch: str = "main") -> bool:
     Raises:
         GitError: If the directory is not a git repository or refs are missing.
     """
-    result = _run_git(cwd, "rev-list", "--count", f"{branch}..origin/{branch}")
+    remote_ref = upstream or f"origin/{branch}"
+    result = _run_git(cwd, "rev-list", "--count", f"{branch}..{remote_ref}")
     return int(result.stdout.strip()) > 0
 
 
-def is_ahead_of_remote(cwd: Path, branch: str = "main") -> bool:
+def is_ahead_of_remote(
+    cwd: Path, branch: str = "main", upstream: str | None = None
+) -> bool:
     """Return ``True`` if the local branch has commits not on the remote.
 
     Args:
         cwd: Root of the git repository.
-        branch: Branch name to check (default ``"main"``).
+        branch: Local branch name to check (default ``"main"``).
+        upstream: Remote ref to compare against.  Defaults to
+            ``origin/<branch>`` when ``None``.
 
     Returns:
         ``True`` if there are local commits not yet pushed to the remote.
@@ -169,11 +204,14 @@ def is_ahead_of_remote(cwd: Path, branch: str = "main") -> bool:
     Raises:
         GitError: If the directory is not a git repository or refs are missing.
     """
-    result = _run_git(cwd, "rev-list", "--count", f"origin/{branch}..{branch}")
+    remote_ref = upstream or f"origin/{branch}"
+    result = _run_git(cwd, "rev-list", "--count", f"{remote_ref}..{branch}")
     return int(result.stdout.strip()) > 0
 
 
-def has_diverged(cwd: Path, branch: str = "main") -> bool:
+def has_diverged(
+    cwd: Path, branch: str = "main", upstream: str | None = None
+) -> bool:
     """Return ``True`` if the local and remote branches have diverged.
 
     A diverged state means both ``is_behind_remote`` and
@@ -181,7 +219,9 @@ def has_diverged(cwd: Path, branch: str = "main") -> bool:
 
     Args:
         cwd: Root of the git repository.
-        branch: Branch name to check (default ``"main"``).
+        branch: Local branch name to check (default ``"main"``).
+        upstream: Remote ref to compare against.  Defaults to
+            ``origin/<branch>`` when ``None``.
 
     Returns:
         ``True`` if both branches have commits the other does not have.
@@ -189,7 +229,9 @@ def has_diverged(cwd: Path, branch: str = "main") -> bool:
     Raises:
         GitError: If the directory is not a git repository or refs are missing.
     """
-    return is_behind_remote(cwd, branch) and is_ahead_of_remote(cwd, branch)
+    return is_behind_remote(cwd, branch, upstream) and is_ahead_of_remote(
+        cwd, branch, upstream
+    )
 
 
 def get_main_sha(cwd: Path) -> str:
@@ -329,13 +371,20 @@ def merge_ff_only(cwd: Path, ref: str) -> None:
 def clone(remote: str, dest: Path) -> None:
     """Clone a remote repository to *dest*.
 
+    The parent directory is created if missing, so custom ``path`` targets
+    under an absent parent (eg ``~/projects/legacy``) clone unattended.  Without
+    this, ``subprocess.run`` would raise ``FileNotFoundError`` (not ``GitError``)
+    when the parent is absent, which callers such as ``manager.clone_missing``
+    do not catch.
+
     Args:
         remote: Remote URL (SSH or HTTPS).
-        dest: Destination path.  The parent directory must exist.
+        dest: Destination path.
 
     Raises:
         GitError: If the clone fails.
     """
+    dest.parent.mkdir(parents=True, exist_ok=True)
     _run_git(dest.parent, "clone", remote, str(dest))
 
 

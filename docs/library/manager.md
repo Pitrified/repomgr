@@ -9,27 +9,32 @@ delegates to `renderer.py`, and scoring delegates to `health.py`.
 
 ### fetch_all
 
-`fetch_all(config, store)` iterates every tracked repo, runs `git fetch`,
-updates persisted `RepoState`, optionally fast-forwards `main`, and renders
-the result for each repo. State is written to disk via `store.save()` after
-each successful fetch.
+`fetch_all(config, store, *, skip_private=False)` iterates the selected repos
+(see [Selecting repos](#selecting-repos)), runs `git fetch`, updates persisted
+`RepoState`, fast-forwards the **checked-out branch** where possible, and
+renders the result for each repo. State is written to disk via `store.save()`
+after each successful fetch.
 
-Auto-merge conditions (all must hold):
+Fast-forward conditions (all must hold):
 
-- `RepoConfig.auto_merge` is `True`
-- Current branch is `main`
+- The checked-out branch is not detached (`current_branch` is not `HEAD`)
+- The branch has a resolved upstream (`git.upstream_branch` is not `None`)
 - Working tree is clean
-- Local and remote have not diverged
+- Local and the upstream have not diverged
 
-If any condition fails the fetch still succeeds; only the fast-forward step
-is skipped. A `GitError` on one repo is logged as a warning and processing
+This is **branch-agnostic**: it fast-forwards whatever branch is checked out
+(`main`, `master`, or any tracking branch) to its own upstream, and it is no
+longer gated on `auto_merge`. `auto_merge` now applies only to the dep-update
+flow. If any condition fails the fetch still succeeds; only the fast-forward
+step is skipped. A `GitError` on one repo is logged as a warning and processing
 continues with the next repo.
 
 ### clone_missing
 
-`clone_missing(config)` checks every tracked repo and calls `git.clone()`
-for any that are not yet on disk. Existing repos are silently skipped.
-Clone failures are rendered to stdout and do not abort subsequent repos.
+`clone_missing(config, *, skip_private=False)` checks the selected repos and
+calls `git.clone()` for any that are not yet on disk. Existing repos are
+silently skipped. Clone failures are rendered to stdout and do not abort
+subsequent repos.
 
 ### status_all
 
@@ -45,10 +50,27 @@ tracked repo it:
 
 This function is **read-only** - it never writes to the state store.
 A `GitError` on any single repo causes that repo to be omitted from the
-dashboard; other repos are still shown.
+dashboard; other repos are still shown. Behind/ahead are computed against the
+checked-out branch's resolved upstream; a branch with no upstream reports
+neither behind nor ahead rather than erroring.
+
+`status_all` ignores `--skip-private`: it always lists every repo, marking
+private ones with a lock indicator on the `StatusRow`. Its git calls are local
+`rev-list` comparisons against already-fetched refs, so it stays fully local
+and accurate regardless of credentials.
 
 The `dep_graph` parameter is accepted for callers that pre-compute the graph
 at startup but is not currently used internally.
+
+## Selecting repos
+
+`select_repos(config, *, skip_private)` returns the repos a **network** command
+should act on. With `skip_private=True` it drops repos whose `RepoConfig.private`
+is set, logging each skip so a credential-less run is legible. It is used by
+`fetch_all` and `clone_missing`; the dep-update flow applies the same
+`private` skip inline. The `--skip-private` CLI flag is exposed on `fetch`,
+`clone-missing`, and `update-deps` - the commands that touch the network - and
+deliberately **not** on `status` or `stale-branches`.
 
 ### stale_branches
 
