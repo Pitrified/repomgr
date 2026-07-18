@@ -1,0 +1,45 @@
+# implementation tracking
+
+Round-2 various fixes for repomgr: a fourth ORANGE health level, a narrower
+single-letter Health column, ahead/behind promoted to RED, and a new `push`
+command to auto-push everything that is ahead. Analysis and decisions in
+[`00_start.md`](00_start.md).
+
+## Key decisions
+
+- **Four-level severity** (user-confirmed "Deps/tags = ORANGE"):
+  RED = not on disk / diverged / behind / ahead; ORANGE = deps behind /
+  unreleased commits since tag; YELLOW = uncommitted / failed test / feature
+  branch / never fetched; GREEN = clear. See the table in `00_start.md`.
+- **Ahead + behind move from YELLOW to RED.** Behind is cleared by `repomgr
+  fetch` (existing auto-ff), ahead by the new `repomgr push`. Diverged keeps a
+  single RED reason and suppresses the redundant behind/ahead lines.
+- **Health cell collapses to one colored letter** `G/Y/O/R` under an `H` header;
+  reason footnotes below the table are unchanged, so no information is lost.
+- **`push` is symmetric with `fetch`**: network command, honors `--skip-private`,
+  pushes only repos that are ahead-and-not-diverged on a branch with an upstream;
+  skips (with a log) detached HEAD, no upstream, not ahead, and diverged.
+- **Box cannot push** (no creds): `push` is unit-tested with mocked `git.push`;
+  live end-to-end push is exercised from a g7 session, not here.
+
+## Phases
+
+| #  | Phase                | Plan                                        | Status  |
+| -- | -------------------- | ------------------------------------------- | ------- |
+| 1  | Health levels        | [`01_health_levels.md`](01_health_levels.md) | planned |
+| 2  | Dashboard column     | [`02_dashboard_column.md`](02_dashboard_column.md) | planned |
+| 3  | Auto-push command    | [`03_push_command.md`](03_push_command.md)   | planned |
+| 4  | Docs + verification  | [`04_docs_and_verify.md`](04_docs_and_verify.md) | planned |
+
+Status values: draft / planned / in progress / done / superseded / discarded.
+
+## Log
+
+Append-only. Newest at the bottom.
+
+- 2026-07-18 : bootstrapped the tracking folder from three user asks (ORANGE level,
+  narrow G/Y/O/R column, ahead/behind -> RED + auto-push). Confirmed the ORANGE
+  mapping with the user ("Deps/tags = ORANGE") before planning. Derived phases 1-4,
+  all `planned`. No code written yet (planning only).
+- 2026-07-18 : user decided `push` gets NO `--dry-run` - the RED-ahead rows on the
+  status dashboard are the push preview. Push visibility stays on `status`.
