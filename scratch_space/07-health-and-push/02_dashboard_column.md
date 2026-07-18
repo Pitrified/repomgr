@@ -1,5 +1,5 @@
 ---
-status: planned
+status: done
 ---
 
 # Phase 2 - Dashboard Health column (G/Y/O/R, short header)

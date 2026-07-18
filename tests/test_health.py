@@ -33,6 +33,7 @@ def _live(
     is_behind: bool = False,
     is_ahead: bool = False,
     has_diverged: bool = False,
+    has_unreleased_commits: bool = False,
 ) -> LiveRepoStatus:
     return LiveRepoStatus(
         repo_exists=repo_exists,
@@ -41,6 +42,7 @@ def _live(
         is_behind=is_behind,
         is_ahead=is_ahead,
         has_diverged=has_diverged,
+        has_unreleased_commits=has_unreleased_commits,
     )
 
 
@@ -90,6 +92,68 @@ def test_red_diverged() -> None:
     assert "diverged from upstream" in report.reasons
 
 
+def test_red_diverged_suppresses_behind_ahead() -> None:
+    """A diverged repo emits only the single diverged reason, not behind/ahead."""
+    live = _live(has_diverged=True, is_behind=True, is_ahead=True)
+    report = compute_health(_make_state(), live)
+    assert report.status == HealthStatus.RED
+    assert "diverged from upstream" in report.reasons
+    assert "behind upstream" not in report.reasons
+    assert "ahead of upstream (unpushed commits)" not in report.reasons
+
+
+def test_red_behind() -> None:
+    """Behind upstream is RED (sync broken; cleared by fetch)."""
+    report = compute_health(_make_state(), _live(is_behind=True))
+    assert report.status == HealthStatus.RED
+    assert "behind upstream" in report.reasons
+
+
+def test_red_ahead() -> None:
+    """Unpushed commits is RED (sync broken; cleared by push)."""
+    report = compute_health(_make_state(), _live(is_ahead=True))
+    assert report.status == HealthStatus.RED
+    assert "ahead of upstream (unpushed commits)" in report.reasons
+
+
+# ---------------------------------------------------------------------------
+# ORANGE conditions
+# ---------------------------------------------------------------------------
+
+
+def test_orange_unreleased_commits() -> None:
+    """A source with commits past its last tag returns ORANGE."""
+    report = compute_health(_make_state(), _live(has_unreleased_commits=True))
+    assert report.status == HealthStatus.ORANGE
+    assert "unreleased commits since last tag" in report.reasons
+
+
+def test_orange_deps_behind() -> None:
+    """Consumer with stale deps returns ORANGE."""
+    report = compute_health(_make_state(), _live(), deps_behind=["llm-core"])
+    assert report.status == HealthStatus.ORANGE
+    assert "deps behind: llm-core" in report.reasons
+
+
+def test_orange_deps_behind_multiple() -> None:
+    """Multiple stale deps are joined in the reason string."""
+    report = compute_health(_make_state(), _live(), deps_behind=["lib-a", "lib-b"])
+    assert report.status == HealthStatus.ORANGE
+    assert "deps behind: lib-a, lib-b" in report.reasons
+
+
+def test_deps_behind_empty_list_is_green() -> None:
+    """An empty deps_behind list does not add an ORANGE reason."""
+    report = compute_health(_make_state(), _live(), deps_behind=[])
+    assert report.status == HealthStatus.GREEN
+
+
+def test_deps_behind_none_is_green() -> None:
+    """deps_behind=None (default) does not add an ORANGE reason."""
+    report = compute_health(_make_state(), _live(), deps_behind=None)
+    assert report.status == HealthStatus.GREEN
+
+
 # ---------------------------------------------------------------------------
 # YELLOW conditions
 # ---------------------------------------------------------------------------
@@ -109,20 +173,6 @@ def test_yellow_dirty() -> None:
     assert "uncommitted changes" in report.reasons
 
 
-def test_yellow_behind() -> None:
-    """Behind upstream returns YELLOW, regardless of auto_merge config."""
-    report = compute_health(_make_state(), _live(is_behind=True))
-    assert report.status == HealthStatus.YELLOW
-    assert "behind upstream" in report.reasons
-
-
-def test_yellow_ahead() -> None:
-    """Unpushed commits returns YELLOW."""
-    report = compute_health(_make_state(), _live(is_ahead=True))
-    assert report.status == HealthStatus.YELLOW
-    assert "ahead of upstream (unpushed commits)" in report.reasons
-
-
 def test_yellow_test_failed() -> None:
     """Last test run failed returns YELLOW."""
     state = _make_state(last_test_passed=False)
@@ -139,39 +189,13 @@ def test_yellow_never_fetched() -> None:
     assert "never fetched" in report.reasons
 
 
-def test_yellow_deps_behind() -> None:
-    """Consumer with stale deps returns YELLOW."""
-    report = compute_health(_make_state(), _live(), deps_behind=["llm-core"])
-    assert report.status == HealthStatus.YELLOW
-    assert "deps behind: llm-core" in report.reasons
-
-
-def test_yellow_deps_behind_multiple() -> None:
-    """Multiple stale deps are joined in the reason string."""
-    report = compute_health(_make_state(), _live(), deps_behind=["lib-a", "lib-b"])
-    assert report.status == HealthStatus.YELLOW
-    assert "deps behind: lib-a, lib-b" in report.reasons
-
-
-def test_deps_behind_empty_list_is_green() -> None:
-    """An empty deps_behind list does not add a YELLOW reason."""
-    report = compute_health(_make_state(), _live(), deps_behind=[])
-    assert report.status == HealthStatus.GREEN
-
-
-def test_deps_behind_none_is_green() -> None:
-    """deps_behind=None (default) does not add a YELLOW reason."""
-    report = compute_health(_make_state(), _live(), deps_behind=None)
-    assert report.status == HealthStatus.GREEN
-
-
 # ---------------------------------------------------------------------------
 # Precedence and multi-reason
 # ---------------------------------------------------------------------------
 
 
-def test_red_overrides_yellow() -> None:
-    """Diverged + dirty = RED (RED takes precedence over YELLOW)."""
+def test_red_overrides_lower() -> None:
+    """Diverged + dirty = RED (RED takes precedence), both reasons listed."""
     live = _live(has_diverged=True, is_clean=False)
     report = compute_health(_make_state(), live)
     assert report.status == HealthStatus.RED
@@ -179,16 +203,34 @@ def test_red_overrides_yellow() -> None:
     assert "uncommitted changes" in report.reasons
 
 
+def test_ahead_overrides_orange() -> None:
+    """Ahead (RED) beats deps-behind (ORANGE); reasons listed in severity order."""
+    report = compute_health(
+        _make_state(), _live(is_ahead=True), deps_behind=["lib-x"]
+    )
+    assert report.status == HealthStatus.RED
+    assert report.reasons[0] == "ahead of upstream (unpushed commits)"
+    assert "deps behind: lib-x" in report.reasons
+
+
+def test_orange_overrides_yellow() -> None:
+    """Deps-behind (ORANGE) beats a dirty tree (YELLOW)."""
+    report = compute_health(
+        _make_state(), _live(is_clean=False), deps_behind=["lib-x"]
+    )
+    assert report.status == HealthStatus.ORANGE
+    assert report.reasons[0] == "deps behind: lib-x"
+    assert "uncommitted changes" in report.reasons
+
+
 def test_multiple_yellow_reasons() -> None:
     """All YELLOW conditions are collected, not just the first."""
-    live = _live(branch="dev", is_clean=False, is_ahead=True)
+    live = _live(branch="dev", is_clean=False)
     state = _make_state(last_fetch_at=None, last_test_passed=False)
-    report = compute_health(state, live, deps_behind=["lib-x"])
+    report = compute_health(state, live)
     assert report.status == HealthStatus.YELLOW
-    assert len(report.reasons) >= 5
+    assert len(report.reasons) == 4
     assert "on branch dev" in report.reasons
     assert "uncommitted changes" in report.reasons
-    assert "ahead of upstream (unpushed commits)" in report.reasons
     assert "last test run failed" in report.reasons
     assert "never fetched" in report.reasons
-    assert "deps behind: lib-x" in report.reasons

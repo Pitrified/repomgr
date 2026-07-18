@@ -1,7 +1,7 @@
 # Manager
 
 `manager.py` is the orchestration layer that wires together `git`, `state`,
-`health`, `deps`, and `renderer` to implement the four main CLI workflows.
+`health`, `deps`, and `renderer` to implement the main CLI workflows.
 It is intentionally thin: all git work delegates to `git.py`, display
 delegates to `renderer.py`, and scoring delegates to `health.py`.
 
@@ -28,6 +28,24 @@ longer gated on `auto_merge`. `auto_merge` now applies only to the dep-update
 flow. If any condition fails the fetch still succeeds; only the fast-forward
 step is skipped. A `GitError` on one repo is logged as a warning and processing
 continues with the next repo.
+
+### push_all
+
+`push_all(config, *, skip_private=False)` is the counterpart to `fetch_all`:
+`fetch_all` fast-forwards repos that are **behind**, and `push_all` pushes repos
+that are **ahead**, so nothing stays unpushed. For each selected on-disk repo it
+pushes the checked-out branch to `origin` when all of these hold:
+
+- The checked-out branch is not detached (`current_branch` is not `HEAD`)
+- The branch has a resolved upstream (`git.upstream_branch` is not `None`)
+- The branch is ahead of that upstream (`git.is_ahead_of_remote`)
+- Local and the upstream have not diverged (`git.has_diverged` is `False`)
+
+The ahead check gates before the diverge check so a diverged branch is never
+pushed. Repos that are not ahead, or fail any condition, are skipped with a log
+line. A `GitError` on one repo (including an auth failure on a host without
+credentials) is caught, rendered as a failure, and processing continues with the
+next repo.
 
 ### clone_missing
 
@@ -67,10 +85,10 @@ at startup but is not currently used internally.
 `select_repos(config, *, skip_private)` returns the repos a **network** command
 should act on. With `skip_private=True` it drops repos whose `RepoConfig.private`
 is set, logging each skip so a credential-less run is legible. It is used by
-`fetch_all` and `clone_missing`; the dep-update flow applies the same
-`private` skip inline. The `--skip-private` CLI flag is exposed on `fetch`,
-`clone-missing`, and `update-deps` - the commands that touch the network - and
-deliberately **not** on `status` or `stale-branches`.
+`fetch_all`, `push_all`, and `clone_missing`; the dep-update flow applies the
+same `private` skip inline. The `--skip-private` CLI flag is exposed on `fetch`,
+`push`, `clone-missing`, and `update-deps` - the commands that touch the network
+- and deliberately **not** on `status` or `stale-branches`.
 
 ### stale_branches
 
@@ -80,8 +98,9 @@ the user (via `typer.confirm`) whether to delete each branch.
 
 ## Error handling pattern
 
-All four functions follow the same pattern: errors from `git.py` are caught
-per repo, logged as warnings, and processing continues with the next repo.
+Every workflow follows the same pattern: errors from `git.py` are caught
+per repo, logged as warnings (or rendered as a failure), and processing
+continues with the next repo.
 
 ```python
 for repo in config.repos:

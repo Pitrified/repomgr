@@ -19,6 +19,7 @@ from repomgr.renderer import UpdateResult
 from repomgr.renderer import render_clone_result
 from repomgr.renderer import render_dep_graph
 from repomgr.renderer import render_fetch_result
+from repomgr.renderer import render_push_result
 from repomgr.renderer import render_stale_branches
 from repomgr.renderer import render_status
 from repomgr.renderer import render_update_summary
@@ -53,13 +54,25 @@ def _green_row(name: str) -> StatusRow:
     )
 
 
-def _yellow_row(name: str, *, reason: str = "behind origin/main") -> StatusRow:
+def _yellow_row(name: str, *, reason: str = "uncommitted changes") -> StatusRow:
     return StatusRow(
         name=name,
         health=HealthReport(status=HealthStatus.YELLOW, reasons=[reason]),
         branch="main",
+        is_clean=False,
+        is_behind=False,
+        is_ahead=False,
+        state=_state(),
+    )
+
+
+def _orange_row(name: str, *, reason: str = "deps behind: llm-core") -> StatusRow:
+    return StatusRow(
+        name=name,
+        health=HealthReport(status=HealthStatus.ORANGE, reasons=[reason]),
+        branch="main",
         is_clean=True,
-        is_behind=True,
+        is_behind=False,
         is_ahead=False,
         state=_state(),
     )
@@ -86,35 +99,48 @@ def _red_row(name: str) -> StatusRow:
 
 
 def test_render_status_all_green() -> None:
-    """All-green rows print repo names and GREEN status."""
+    """All-green rows print repo names and the G health letter."""
     con, buf = _console()
     rows = [_green_row("llm-core"), _green_row("fastapi-tools")]
     render_status(rows, console=con)
     output = buf.getvalue()
     assert "llm-core" in output
     assert "fastapi-tools" in output
-    assert "GREEN" in output
+    assert "G" in output
 
 
 def test_render_status_mixed() -> None:
-    """Mixed health rows each show the correct status label."""
+    """Mixed health rows each show the correct single-letter status."""
     con, buf = _console()
     rows = [
         _green_row("source-a"),
-        _yellow_row("consumer-b", reason="behind origin/main"),
+        _yellow_row("consumer-b", reason="uncommitted changes"),
+        _orange_row("consumer-o", reason="deps behind: llm-core"),
         _red_row("broken-c"),
     ]
     render_status(rows, console=con)
     output = buf.getvalue()
     assert "source-a" in output
     assert "consumer-b" in output
+    assert "consumer-o" in output
     assert "broken-c" in output
-    assert "GREEN" in output
-    assert "YELLOW" in output
-    assert "RED" in output
+    assert "G" in output
+    assert "Y" in output
+    assert "O" in output
+    assert "R" in output
     # Reason footnote printed below table
-    assert "behind origin/main" in output
+    assert "uncommitted changes" in output
+    assert "deps behind: llm-core" in output
     assert "repo not found on disk" in output
+
+
+def test_render_status_orange_letter() -> None:
+    """An ORANGE row renders the O letter in the health column."""
+    con, buf = _console()
+    render_status([_orange_row("stale-deps")], console=con)
+    output = buf.getvalue()
+    assert "stale-deps" in output
+    assert "O" in output
 
 
 def test_render_status_with_deps_behind() -> None:
@@ -252,6 +278,29 @@ def test_render_clone_result_failure_no_error() -> None:
     render_clone_result("broken", success=False, console=con)
     output = buf.getvalue()
     assert "broken" in output
+
+
+# ---------------------------------------------------------------------------
+# render_push_result
+# ---------------------------------------------------------------------------
+
+
+def test_render_push_result_success() -> None:
+    """Successful push prints the repo name and 'pushed'."""
+    con, buf = _console()
+    render_push_result("ahead-repo", success=True, console=con)
+    output = buf.getvalue()
+    assert "ahead-repo" in output
+    assert "pushed" in output
+
+
+def test_render_push_result_failure() -> None:
+    """Failed push prints the repo name and error message."""
+    con, buf = _console()
+    render_push_result("no-auth", success=False, error="permission denied", console=con)
+    output = buf.getvalue()
+    assert "no-auth" in output
+    assert "permission denied" in output
 
 
 # ---------------------------------------------------------------------------

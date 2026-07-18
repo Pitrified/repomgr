@@ -1,5 +1,5 @@
 ---
-status: planned
+status: done
 ---
 
 # Phase 3 - Auto-push command
@@ -112,3 +112,14 @@ Do NOT add credential handling or retries to "make it work" locally.
 - `repomgr push` pushes ahead-and-not-diverged repos and logs every skip.
 - `--skip-private` excludes private repos.
 - `uv run pytest && uv run ruff check . && uv run pyright` pass (mocked).
+
+## Notes (as built)
+
+- Built exactly as planned. `TestPushAll` uses a module-level
+  `@contextmanager _push_patches(...)` yielding the `git.push` mock, rather than
+  per-test nested `with` blocks - keeps the eight cases terse and type-clean
+  (an earlier tuple-of-patches helper tripped pyright's "object not iterable").
+- Added a CLI `TestPushCommand` (runs + `--skip-private` forwarding), matching
+  the existing per-command CLI test pattern.
+- Confirmed the box caveat holds: no live push was attempted; all push tests are
+  mocked. `repomgr push --help` renders correctly on the box.

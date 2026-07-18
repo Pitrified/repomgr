@@ -95,6 +95,41 @@ class TestFetchCommand:
 
 
 # ---------------------------------------------------------------------------
+# push
+# ---------------------------------------------------------------------------
+
+
+class TestPushCommand:
+    """Tests for the ``push`` command."""
+
+    def test_push_command_runs(self, runner: CliRunner, tmp_path: Path) -> None:
+        """``push`` exits 0 and delegates to manager.push_all."""
+        toml = _write_toml(tmp_path)
+        with (
+            patch("repomgr.cli.deps_mod.build_dep_graph", return_value={"repo-a": []}),
+            patch("repomgr.cli.manager.push_all") as mock_push,
+        ):
+            result = runner.invoke(app, ["push", "--config", str(toml)])
+
+        assert result.exit_code == 0
+        mock_push.assert_called_once()
+
+    def test_push_skip_private(self, runner: CliRunner, tmp_path: Path) -> None:
+        """``--skip-private`` is forwarded as ``skip_private=True``."""
+        toml = _write_toml(tmp_path)
+        with (
+            patch("repomgr.cli.deps_mod.build_dep_graph", return_value={"repo-a": []}),
+            patch("repomgr.cli.manager.push_all") as mock_push,
+        ):
+            result = runner.invoke(
+                app, ["push", "--config", str(toml), "--skip-private"]
+            )
+
+        assert result.exit_code == 0
+        assert mock_push.call_args.kwargs["skip_private"] is True
+
+
+# ---------------------------------------------------------------------------
 # clone-missing
 # ---------------------------------------------------------------------------
 

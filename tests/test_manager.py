@@ -5,6 +5,8 @@ All git operations are mocked so no real git repos are required.  The
 during the test run.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock
 from unittest.mock import patch
@@ -20,6 +22,7 @@ from repomgr.git import GitError
 from repomgr.health import HealthStatus
 from repomgr.manager import clone_missing
 from repomgr.manager import fetch_all
+from repomgr.manager import push_all
 from repomgr.manager import select_repos
 from repomgr.manager import stale_branches
 from repomgr.manager import status_all
@@ -100,6 +103,131 @@ class TestSelectRepos:
         selected = select_repos(config, skip_private=True)
 
         assert [r.name for r in selected] == ["public"]
+
+
+# ---------------------------------------------------------------------------
+# push_all
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _push_patches(
+    *,
+    branch: str = "main",
+    upstream: str | None = "origin/main",
+    is_ahead: bool = True,
+    diverged: bool = False,
+) -> Iterator[MagicMock]:
+    """Patch the git calls push_all makes; yield the ``git.push`` mock."""
+    push_mock = MagicMock()
+    with (
+        patch("repomgr.manager.git.current_branch", return_value=branch),
+        patch("repomgr.manager.git.upstream_branch", return_value=upstream),
+        patch("repomgr.manager.git.is_ahead_of_remote", return_value=is_ahead),
+        patch("repomgr.manager.git.has_diverged", return_value=diverged),
+        patch("repomgr.manager.git.push", push_mock),
+        patch("repomgr.manager.render_push_result"),
+    ):
+        yield push_mock
+
+
+class TestPushAll:
+    """Tests for push_all()."""
+
+    def test_pushes_ahead_repo(self, tmp_path: Path) -> None:
+        """A repo ahead and not diverged is pushed with its branch."""
+        repo = _make_repo("ahead", tmp_path)
+        config = _make_config([repo], tmp_path)
+
+        with _push_patches() as push_mock:
+            push_all(config)
+
+        push_mock.assert_called_once_with(repo.path, "main")
+
+    def test_skips_not_ahead(self, tmp_path: Path) -> None:
+        """A repo that is not ahead is not pushed."""
+        repo = _make_repo("even", tmp_path)
+        config = _make_config([repo], tmp_path)
+
+        with _push_patches(is_ahead=False) as push_mock:
+            push_all(config)
+
+        push_mock.assert_not_called()
+
+    def test_skips_diverged(self, tmp_path: Path) -> None:
+        """A diverged repo is not pushed (needs manual resolution)."""
+        repo = _make_repo("diverged", tmp_path)
+        config = _make_config([repo], tmp_path)
+
+        with _push_patches(diverged=True) as push_mock:
+            push_all(config)
+
+        push_mock.assert_not_called()
+
+    def test_skips_detached_head(self, tmp_path: Path) -> None:
+        """A detached HEAD has no branch to push."""
+        repo = _make_repo("detached", tmp_path)
+        config = _make_config([repo], tmp_path)
+
+        with _push_patches(branch="HEAD") as push_mock:
+            push_all(config)
+
+        push_mock.assert_not_called()
+
+    def test_skips_no_upstream(self, tmp_path: Path) -> None:
+        """A branch with no upstream is skipped."""
+        repo = _make_repo("local-only", tmp_path)
+        config = _make_config([repo], tmp_path)
+
+        with _push_patches(upstream=None) as push_mock:
+            push_all(config)
+
+        push_mock.assert_not_called()
+
+    def test_skips_not_on_disk(self, tmp_path: Path) -> None:
+        """A repo missing on disk is skipped without touching git."""
+        repo = _make_repo("gone", tmp_path, on_disk=False)
+        config = _make_config([repo], tmp_path)
+
+        with _push_patches() as push_mock:
+            push_all(config)
+
+        push_mock.assert_not_called()
+
+    def test_skip_private(self, tmp_path: Path) -> None:
+        """A private repo is excluded when skip_private is set."""
+        public = _make_repo("public", tmp_path)
+        private = _make_repo("private", tmp_path, private=True)
+        config = _make_config([public, private], tmp_path)
+
+        with _push_patches() as push_mock:
+            push_all(config, skip_private=True)
+
+        push_mock.assert_called_once_with(public.path, "main")
+
+    def test_push_error_does_not_abort_batch(self, tmp_path: Path) -> None:
+        """A GitError on one repo (e.g. auth) is caught; the batch continues."""
+        repo_a = _make_repo("repo-a", tmp_path)
+        repo_b = _make_repo("repo-b", tmp_path)
+        config = _make_config([repo_a, repo_b], tmp_path)
+        push_mock = MagicMock(side_effect=GitError(["git", "push"], "auth", 128))
+        render_mock = MagicMock()
+
+        with (
+            patch("repomgr.manager.git.current_branch", return_value="main"),
+            patch("repomgr.manager.git.upstream_branch", return_value="origin/main"),
+            patch("repomgr.manager.git.is_ahead_of_remote", return_value=True),
+            patch("repomgr.manager.git.has_diverged", return_value=False),
+            patch("repomgr.manager.git.push", push_mock),
+            patch("repomgr.manager.render_push_result", render_mock),
+        ):
+            push_all(config)
+
+        assert push_mock.call_count == 2
+        # Both repos rendered a failure result rather than raising.
+        assert render_mock.call_count == 2
+        for call in render_mock.call_args_list:
+            assert call.kwargs["success"] is False
 
 
 # ---------------------------------------------------------------------------

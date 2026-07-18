@@ -31,6 +31,7 @@ from repomgr.health import compute_health
 from repomgr.renderer import StatusRow
 from repomgr.renderer import render_clone_result
 from repomgr.renderer import render_fetch_result
+from repomgr.renderer import render_push_result
 from repomgr.renderer import render_stale_branches
 from repomgr.renderer import render_status
 from repomgr.state import RepoState
@@ -152,6 +153,60 @@ def clone_missing(
             render_clone_result(repo.name, success=True)
         except GitError as e:
             render_clone_result(repo.name, success=False, error=str(e))
+
+
+def push_all(
+    config: RepomgrTomlConfig,
+    *,
+    skip_private: bool = False,
+) -> None:
+    """Push every repo that is ahead of its upstream.
+
+    This is the counterpart to ``fetch_all``: fetch auto-fast-forwards the
+    *behind* case, and this pushes the *ahead* case so nothing stays unpushed.
+    For each tracked repo the function:
+
+    1. Skips with a warning if the local clone is missing.
+    2. Resolves the current branch and its upstream; skips (logged) a detached
+       HEAD or an upstream-less branch (nothing to push to).
+    3. Skips repos that are not ahead of their upstream.
+    4. Skips (with a warning) a diverged branch - pushing it would need a force
+       or a rebase, which is left to the user.
+    5. Pushes the branch to ``origin`` and renders the result.
+
+    Any ``GitError`` for a single repo (including an auth failure on a host
+    without credentials) is caught, rendered as a failure, and processing
+    continues with the next repo.
+
+    Args:
+        config: Loaded repos config with all repo definitions.
+        skip_private: Skip repos marked ``private`` (opt-in, network command).
+    """
+    for repo in select_repos(config, skip_private=skip_private):
+        if not repo.path.exists():
+            lg.warning("skipping {} - not on disk", repo.name)
+            continue
+
+        try:
+            branch = git.current_branch(repo.path)
+            upstream = git.upstream_branch(repo.path)
+            if branch == "HEAD" or upstream is None:
+                lg.info("skipping {} - no upstream to push to", repo.name)
+                continue
+
+            if not git.is_ahead_of_remote(repo.path, branch, upstream):
+                lg.debug("{} - nothing to push", repo.name)
+                continue
+
+            if git.has_diverged(repo.path, branch, upstream):
+                lg.warning("skipping {} - diverged, resolve manually", repo.name)
+                continue
+
+            git.push(repo.path, branch)
+            render_push_result(repo.name, success=True)
+
+        except GitError as e:
+            render_push_result(repo.name, success=False, error=str(e))
 
 
 def status_all(

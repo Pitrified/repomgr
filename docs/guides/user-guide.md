@@ -121,14 +121,23 @@ The global `--log-level` option sets logging verbosity for every command (defaul
 repomgr status
 ```
 
-Prints a traffic-light health dashboard across all tracked repos. For each repo it shows:
+Prints a four-level health dashboard across all tracked repos. For each repo it shows:
 
 - Current branch and working-tree cleanliness
 - Whether the local branch is ahead of, behind, or in sync with remote
 - Which tracked git deps have a newer version available (consumer repos)
-- An overall `GREEN` / `YELLOW` / `RED` health score
+- An overall health score in the single-letter `H` column
 
-This command is read-only - it never modifies any repo.
+The `H` column collapses the health level to one colored letter:
+
+| Letter | Level  | Meaning |
+|--------|--------|---------|
+| `G`    | green  | All clear. |
+| `Y`    | yellow | Local hygiene advisory: uncommitted changes, a failed test run, on a feature branch, or never fetched. |
+| `O`    | orange | Dependency staleness: tracked deps behind a source tag, or a source with unreleased commits since its last tag. |
+| `R`    | red    | Sync is broken and needs action now: not on disk, diverged, behind upstream (run `fetch`), or ahead with unpushed commits (run `push`). |
+
+The full reason for every non-green repo is printed as a footnote below the table, so the collapsed letter loses no detail. This command is read-only - it never modifies any repo.
 
 ---
 
@@ -147,7 +156,24 @@ Runs `git fetch` on every tracked repo. After fetching, if a repo meets all of t
 
 This works on whatever branch is checked out (`main`, `master`, or any tracking branch) and is not gated on `auto_merge` (which now only affects `update-deps`). Repos that fail any condition are fetched but not merged; a note is printed. Failures on individual repos are logged as warnings and do not stop the others.
 
-Pass `--skip-private` to skip repos marked `private = true` (useful for an unattended run without credentials for private remotes). The same flag is available on `clone-missing` and `update-deps`.
+Pass `--skip-private` to skip repos marked `private = true` (useful for an unattended run without credentials for private remotes). The same flag is available on `push`, `clone-missing`, and `update-deps`.
+
+---
+
+### `repomgr push`
+
+```bash
+repomgr push
+```
+
+The counterpart to `fetch`: where `fetch` fast-forwards repos that are **behind** their upstream, `push` pushes repos that are **ahead**, so nothing is left unpushed. For each tracked repo it pushes the checked-out branch to `origin` when all of the following hold:
+
+- The branch is not detached (not a bare `HEAD`)
+- The branch has a configured upstream
+- The branch is ahead of that upstream
+- The branch and its upstream have not diverged (a diverged branch is skipped with a warning - resolve it manually)
+
+Repos that are not ahead, or fail any condition, are skipped with a log line. A push failure on one repo (for example an auth error) is reported and does not stop the others. Pass `--skip-private` to skip repos marked `private = true`.
 
 ---
 

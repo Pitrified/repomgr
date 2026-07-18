@@ -26,14 +26,21 @@ from repomgr.state import RepoState
 class HealthStatus(StrEnum):
     """Overall traffic-light health level for a repository.
 
+    Severity increases GREEN < YELLOW < ORANGE < RED.
+
     Attributes:
         GREEN: All checks passed; repo is in good shape.
-        YELLOW: At least one advisory condition warrants attention.
-        RED: At least one critical condition requires immediate action.
+        YELLOW: A local-hygiene advisory (dirty tree, failed test, feature
+            branch, never fetched) that warrants attention but is not urgent.
+        ORANGE: Dependency staleness (deps behind a source tag, or a source
+            with unreleased commits) that should be acted on soon.
+        RED: Sync is broken (missing on disk, diverged, behind, or unpushed
+            commits) and requires immediate action.
     """
 
     GREEN = "green"
     YELLOW = "yellow"
+    ORANGE = "orange"
     RED = "red"
 
 
@@ -86,17 +93,71 @@ class HealthReport:
 # ---------------------------------------------------------------------------
 
 
-def _collect_yellow_reasons(
-    state: RepoState,
+def _collect_red_reasons(live: LiveRepoStatus) -> list[str]:
+    """Return all RED reason strings for a live repo.
+
+    RED covers broken sync with the upstream.  When the branch has diverged the
+    single ``diverged from upstream`` reason is emitted and the separate behind/
+    ahead lines are suppressed (they are implied).  Since ``has_diverged`` means
+    both behind and ahead, at most one of behind/ahead can fire otherwise.
+
+    Args:
+        live: Current git status gathered at check time.
+
+    Returns:
+        List of human-readable reason strings (may be empty).
+    """
+    if live.has_diverged:
+        return ["diverged from upstream"]
+
+    reasons: list[str] = []
+    if live.is_behind:
+        reasons.append("behind upstream")
+    if live.is_ahead:
+        reasons.append("ahead of upstream (unpushed commits)")
+    return reasons
+
+
+def _collect_orange_reasons(
     live: LiveRepoStatus,
     deps_behind: list[str] | None,
 ) -> list[str]:
+    """Return all ORANGE reason strings for a live repo.
+
+    ORANGE covers dependency staleness: a source repo with commits past its last
+    tag, or a consumer whose tracked deps have a newer tag available.
+
+    Args:
+        live: Current git status gathered at check time.
+        deps_behind: Names of tracked deps with newer tags available.
+
+    Returns:
+        List of human-readable reason strings (may be empty).
+    """
+    reasons: list[str] = []
+
+    if live.has_unreleased_commits:
+        reasons.append("unreleased commits since last tag")
+
+    if deps_behind:
+        dep_names = ", ".join(deps_behind)
+        reasons.append(f"deps behind: {dep_names}")
+
+    return reasons
+
+
+def _collect_yellow_reasons(
+    state: RepoState,
+    live: LiveRepoStatus,
+) -> list[str]:
     """Return all YELLOW reason strings for a live repo.
+
+    YELLOW covers local hygiene: a feature branch, an uncommitted working tree,
+    a failed test run, or a repo that has never been fetched.
 
     Args:
         state: Persisted state from ``StateStore``.
         live: Current git status gathered at check time.
-        deps_behind: Names of tracked deps with newer tags available.
 
     Returns:
         List of human-readable reason strings (may be empty).
@@ -109,24 +170,11 @@ def _collect_yellow_reasons(
     if not live.is_clean:
         reasons.append("uncommitted changes")
 
-    if live.is_behind:
-        reasons.append("behind upstream")
-
-    if live.is_ahead:
-        reasons.append("ahead of upstream (unpushed commits)")
-
-    if live.has_unreleased_commits:
-        reasons.append("unreleased commits since last tag")
-
     if state.last_test_passed is False:
         reasons.append("last test run failed")
 
     if state.last_fetch_at is None:
         reasons.append("never fetched")
-
-    if deps_behind:
-        dep_names = ", ".join(deps_behind)
-        reasons.append(f"deps behind: {dep_names}")
 
     return reasons
 
@@ -143,10 +191,15 @@ def compute_health(
 ) -> HealthReport:
     """Compute health status for a single repo.
 
-    Evaluation order: RED conditions are checked first (repo missing and
-    diverged).  If the repo is not on disk the function returns immediately
-    without evaluating remaining conditions.  All YELLOW conditions are
-    collected before deriving the final status.
+    Evaluation order: a repo missing on disk short-circuits to RED immediately.
+    Otherwise every RED, ORANGE, and YELLOW reason is collected, and the final
+    status is the highest severity that has any reason (RED > ORANGE > YELLOW >
+    GREEN).  The returned reasons are concatenated in descending severity order,
+    so a RED report still lists its lower-level reasons underneath.
+
+    Buckets: RED covers broken upstream sync (missing, diverged, behind, ahead);
+    ORANGE covers dependency staleness (deps behind, unreleased commits); YELLOW
+    covers local hygiene (dirty tree, failed test, feature branch, never fetched).
 
     Args:
         state: Persisted state from ``StateStore``.
@@ -160,19 +213,17 @@ def compute_health(
     if not live.repo_exists:
         return HealthReport(status=HealthStatus.RED, reasons=["repo not found on disk"])
 
-    red_reasons: list[str] = []
-    if live.has_diverged:
-        red_reasons.append("diverged from upstream")
+    red_reasons = _collect_red_reasons(live)
+    orange_reasons = _collect_orange_reasons(live, deps_behind)
+    yellow_reasons = _collect_yellow_reasons(state, live)
 
-    yellow_reasons = _collect_yellow_reasons(state, live, deps_behind)
+    reasons = red_reasons + orange_reasons + yellow_reasons
 
     if red_reasons:
-        return HealthReport(
-            status=HealthStatus.RED,
-            reasons=red_reasons + yellow_reasons,
-        )
-
+        return HealthReport(status=HealthStatus.RED, reasons=reasons)
+    if orange_reasons:
+        return HealthReport(status=HealthStatus.ORANGE, reasons=reasons)
     if yellow_reasons:
-        return HealthReport(status=HealthStatus.YELLOW, reasons=yellow_reasons)
+        return HealthReport(status=HealthStatus.YELLOW, reasons=reasons)
 
     return HealthReport(status=HealthStatus.GREEN)

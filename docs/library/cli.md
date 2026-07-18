@@ -20,6 +20,7 @@ repomgr = "repomgr.cli:app"
 |---|---|
 | `repomgr status` | `manager.status_all` |
 | `repomgr fetch` | `manager.fetch_all` |
+| `repomgr push` | `manager.push_all` |
 | `repomgr clone-missing` | `manager.clone_missing` |
 | `repomgr update-deps` | `update.update_deps` |
 | `repomgr stale-branches` | `manager.stale_branches` |

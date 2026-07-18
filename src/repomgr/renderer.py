@@ -86,7 +86,15 @@ class UpdateResult:
 _HEALTH_COLOR: dict[HealthStatus, str] = {
     HealthStatus.GREEN: "green",
     HealthStatus.YELLOW: "yellow",
+    HealthStatus.ORANGE: "orange3",
     HealthStatus.RED: "red",
+}
+
+_HEALTH_LETTER: dict[HealthStatus, str] = {
+    HealthStatus.GREEN: "G",
+    HealthStatus.YELLOW: "Y",
+    HealthStatus.ORANGE: "O",
+    HealthStatus.RED: "R",
 }
 
 _OUTCOME_COLOR: dict[str, str] = {
@@ -99,7 +107,8 @@ _OUTCOME_COLOR: dict[str, str] = {
 
 def _health_text(report: HealthReport) -> Text:
     color = _HEALTH_COLOR.get(report.status, "white")
-    return Text(report.status.upper(), style=color)
+    letter = _HEALTH_LETTER.get(report.status, "?")
+    return Text(letter, style=color)
 
 
 def _bool_cell(*, value: bool, true_str: str = "yes", false_str: str = "no") -> str:
@@ -129,7 +138,7 @@ def render_status(rows: list[StatusRow], *, console: Console | None = None) -> N
 
     table = Table(show_header=True, header_style="bold", expand=False)
     table.add_column("Repo", style="bold")
-    table.add_column("Health")
+    table.add_column("H", justify="center")
     table.add_column("Branch")
     table.add_column("Clean")
     table.add_column("Behind")
@@ -223,6 +232,32 @@ def render_clone_result(
 
     if success:
         con.print(f"[green]cloned[/green] {name}", highlight=False)
+    else:
+        msg = f"[red]failed[/red] {name}"
+        if error:
+            msg += f": {error}"
+        con.print(msg, highlight=False)
+
+
+def render_push_result(
+    name: str,
+    *,
+    success: bool,
+    error: str | None = None,
+    console: Console | None = None,
+) -> None:
+    """Print push result for a single repo.
+
+    Args:
+        name: Short repo name.
+        success: Whether the push succeeded.
+        error: Optional error message on failure.
+        console: Optional Rich console for testing.
+    """
+    con = console or _console
+
+    if success:
+        con.print(f"[green]pushed[/green] {name}", highlight=False)
     else:
         msg = f"[red]failed[/red] {name}"
         if error:

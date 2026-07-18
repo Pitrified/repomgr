@@ -148,6 +148,19 @@ def fetch(
 
 
 @app.command()
+def push(
+    config_path: Path = _CONFIG_OPTION,
+    skip_private: Annotated[
+        bool,
+        typer.Option("--skip-private", help="Skip repos marked private."),
+    ] = False,
+) -> None:
+    """Push all repos that are ahead of their upstream."""
+    config, _store, _dep_graph = _load(config_path)
+    manager.push_all(config, skip_private=skip_private)
+
+
+@app.command()
 def clone_missing(
     config_path: Path = _CONFIG_OPTION,
     skip_private: Annotated[

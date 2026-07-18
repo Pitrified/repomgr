@@ -26,10 +26,10 @@ command to auto-push everything that is ahead. Analysis and decisions in
 
 | #  | Phase                | Plan                                        | Status  |
 | -- | -------------------- | ------------------------------------------- | ------- |
-| 1  | Health levels        | [`01_health_levels.md`](01_health_levels.md) | planned |
-| 2  | Dashboard column     | [`02_dashboard_column.md`](02_dashboard_column.md) | planned |
-| 3  | Auto-push command    | [`03_push_command.md`](03_push_command.md)   | planned |
-| 4  | Docs + verification  | [`04_docs_and_verify.md`](04_docs_and_verify.md) | planned |
+| 1  | Health levels        | [`01_health_levels.md`](01_health_levels.md) | done    |
+| 2  | Dashboard column     | [`02_dashboard_column.md`](02_dashboard_column.md) | done    |
+| 3  | Auto-push command    | [`03_push_command.md`](03_push_command.md)   | done    |
+| 4  | Docs + verification  | [`04_docs_and_verify.md`](04_docs_and_verify.md) | done    |
 
 Status values: draft / planned / in progress / done / superseded / discarded.
 
@@ -43,3 +43,19 @@ Append-only. Newest at the bottom.
   all `planned`. No code written yet (planning only).
 - 2026-07-18 : user decided `push` gets NO `--dry-run` - the RED-ahead rows on the
   status dashboard are the push preview. Push visibility stays on `status`.
+- 2026-07-18 : phase 1 - added `HealthStatus.ORANGE`; split `compute_health` into
+  `_collect_red/orange/yellow_reasons`; ahead/behind now RED (diverged suppresses
+  the separate lines), deps-behind/unreleased-tags now ORANGE, rest YELLOW.
+  Rewrote test_health.py buckets + added precedence tests (21 tests green).
+- 2026-07-18 : phase 2 - renderer `_HEALTH_COLOR` gained `ORANGE: "orange3"`
+  (verified valid Rich color; plain "orange" is not), added `_HEALTH_LETTER`
+  (G/Y/O/R), `_health_text` renders the letter, status column header now `H`
+  (centered). Updated test_renderer.py word->letter assertions, added ORANGE row.
+- 2026-07-18 : phase 3 - added `manager.push_all` (ahead-and-not-diverged, skips
+  detached/no-upstream/diverged, catches GitError per repo), `renderer.render_push_result`,
+  and `repomgr push [--skip-private]`. `git.push` already existed. Added TestPushAll
+  (contextmanager patch helper), render_push_result tests, and a CLI push test.
+- 2026-07-18 : phase 4 - docs updated (user-guide status four-level `H` table +
+  `push` command section; manager.md `push_all`; cli.md + index.md). Full suite
+  239 passed, ruff clean, pyright 0, `mkdocs build --strict` ok. Live `status` on
+  the box confirms the `H` column (llm-core/kit-hub=O, lang-tools=Y). Feature complete.
