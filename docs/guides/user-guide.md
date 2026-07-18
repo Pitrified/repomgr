@@ -135,7 +135,7 @@ The `H` column collapses the health level to one colored letter:
 | `G`    | green  | All clear. |
 | `Y`    | yellow | Local hygiene advisory: uncommitted changes, a failed test run, on a feature branch, or never fetched. |
 | `O`    | orange | Dependency staleness: tracked deps behind a source tag, or a source with unreleased commits since its last tag. |
-| `R`    | red    | Sync is broken and needs action now: not on disk, diverged, behind upstream (run `fetch`), or ahead with unpushed commits (run `push`). |
+| `R`    | red    | Sync is broken and needs action now: not on disk, diverged, behind upstream (run `fetch`), ahead with unpushed commits, or a never-pushed local branch whose commits exist on no remote (run `push`). |
 
 The full reason for every non-green repo is printed as a footnote below the table, so the collapsed letter loses no detail. This command is read-only - it never modifies any repo.
 
@@ -166,14 +166,12 @@ Pass `--skip-private` to skip repos marked `private = true` (useful for an unatt
 repomgr push
 ```
 
-The counterpart to `fetch`: where `fetch` fast-forwards repos that are **behind** their upstream, `push` pushes repos that are **ahead**, so nothing is left unpushed. For each tracked repo it pushes the checked-out branch to `origin` when all of the following hold:
+The counterpart to `fetch`: where `fetch` fast-forwards repos that are **behind** their upstream, `push` pushes repos that are **ahead**, so nothing is left unpushed. For each tracked repo (never a detached `HEAD`) it does one of:
 
-- The branch is not detached (not a bare `HEAD`)
-- The branch has a configured upstream
-- The branch is ahead of that upstream
-- The branch and its upstream have not diverged (a diverged branch is skipped with a warning - resolve it manually)
+- **Tracked branch**: pushes the checked-out branch to `origin` when it is ahead of its upstream and has not diverged (a diverged branch is skipped with a warning - resolve it manually).
+- **Never-pushed branch** (no upstream configured): if the branch has local-only commits that exist on no remote, it is published with `git push --set-upstream` so it reaches the remote and starts tracking; a branch with nothing local is skipped.
 
-Repos that are not ahead, or fail any condition, are skipped with a log line. A push failure on one repo (for example an auth error) is reported and does not stop the others. Pass `--skip-private` to skip repos marked `private = true`.
+Repos that have nothing to push, or fail a condition, are skipped with a log line. A push failure on one repo (for example an auth error) is reported and does not stop the others. Pass `--skip-private` to skip repos marked `private = true`.
 
 ---
 

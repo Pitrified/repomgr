@@ -33,16 +33,22 @@ continues with the next repo.
 
 `push_all(config, *, skip_private=False)` is the counterpart to `fetch_all`:
 `fetch_all` fast-forwards repos that are **behind**, and `push_all` pushes repos
-that are **ahead**, so nothing stays unpushed. For each selected on-disk repo it
-pushes the checked-out branch to `origin` when all of these hold:
+that are **ahead**, so nothing stays unpushed. A detached `HEAD` is skipped
+outright. For each selected on-disk repo on a real branch it then splits on
+whether the branch has an upstream:
 
-- The checked-out branch is not detached (`current_branch` is not `HEAD`)
-- The branch has a resolved upstream (`git.upstream_branch` is not `None`)
-- The branch is ahead of that upstream (`git.is_ahead_of_remote`)
-- Local and the upstream have not diverged (`git.has_diverged` is `False`)
+- **Tracked branch** (`git.upstream_branch` is not `None`): pushes to `origin`
+  when the branch is ahead (`git.is_ahead_of_remote`) and has not diverged
+  (`git.has_diverged` is `False`). The ahead check gates before the diverge
+  check so a diverged branch is never pushed.
+- **Never-pushed branch** (`git.upstream_branch` is `None`): if the branch has
+  local-only commits (`git.has_unpushed_commits`, which compares against all
+  remotes rather than a single upstream), it is published with
+  `git.push(..., set_upstream=True)`. This closes the gap where a branch that was
+  never pushed has no upstream, so the ahead/behind comparison cannot fire, yet
+  its commits live only on disk. A branch with nothing local is skipped.
 
-The ahead check gates before the diverge check so a diverged branch is never
-pushed. Repos that are not ahead, or fail any condition, are skipped with a log
+Repos with nothing to push, or that fail a condition, are skipped with a log
 line. A `GitError` on one repo (including an auth failure on a host without
 credentials) is caught, rendered as a failure, and processing continues with the
 next repo.
@@ -70,7 +76,9 @@ This function is **read-only** - it never writes to the state store.
 A `GitError` on any single repo causes that repo to be omitted from the
 dashboard; other repos are still shown. Behind/ahead are computed against the
 checked-out branch's resolved upstream; a branch with no upstream reports
-neither behind nor ahead rather than erroring.
+neither behind nor ahead rather than erroring, but is additionally probed with
+`git.has_unpushed_commits` (against all remotes) so a never-pushed branch's
+local-only commits still surface as RED rather than passing silently.
 
 `status_all` ignores `--skip-private`: it always lists every repo, marking
 private ones with a lock indicator on the `StatusRow`. Its git calls are local

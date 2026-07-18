@@ -63,6 +63,8 @@ class LiveRepoStatus:
         is_behind: ``True`` when local main is behind the remote tracking branch.
         is_ahead: ``True`` when local main has commits not yet pushed.
         has_diverged: ``True`` when local and remote have both advanced.
+        has_unpushed_commits: ``True`` when the branch has no upstream yet still
+            has commits that exist on no remote (a never-pushed local branch).
     """
 
     repo_exists: bool
@@ -71,6 +73,7 @@ class LiveRepoStatus:
     is_behind: bool = False
     is_ahead: bool = False
     has_diverged: bool = False
+    has_unpushed_commits: bool = False
     has_unreleased_commits: bool = False
 
 
@@ -99,7 +102,9 @@ def _collect_red_reasons(live: LiveRepoStatus) -> list[str]:
     RED covers broken sync with the upstream.  When the branch has diverged the
     single ``diverged from upstream`` reason is emitted and the separate behind/
     ahead lines are suppressed (they are implied).  Since ``has_diverged`` means
-    both behind and ahead, at most one of behind/ahead can fire otherwise.
+    both behind and ahead, at most one of behind/ahead can fire otherwise.  A
+    never-pushed local branch (no upstream, so behind/ahead cannot be computed)
+    is caught separately via ``has_unpushed_commits``.
 
     Args:
         live: Current git status gathered at check time.
@@ -115,6 +120,8 @@ def _collect_red_reasons(live: LiveRepoStatus) -> list[str]:
         reasons.append("behind upstream")
     if live.is_ahead:
         reasons.append("ahead of upstream (unpushed commits)")
+    if live.has_unpushed_commits:
+        reasons.append("unpushed commits (branch not on remote)")
     return reasons
 
 

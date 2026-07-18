@@ -117,6 +117,7 @@ def _push_patches(
     upstream: str | None = "origin/main",
     is_ahead: bool = True,
     diverged: bool = False,
+    unpushed: bool = False,
 ) -> Iterator[MagicMock]:
     """Patch the git calls push_all makes; yield the ``git.push`` mock."""
     push_mock = MagicMock()
@@ -125,6 +126,7 @@ def _push_patches(
         patch("repomgr.manager.git.upstream_branch", return_value=upstream),
         patch("repomgr.manager.git.is_ahead_of_remote", return_value=is_ahead),
         patch("repomgr.manager.git.has_diverged", return_value=diverged),
+        patch("repomgr.manager.git.has_unpushed_commits", return_value=unpushed),
         patch("repomgr.manager.git.push", push_mock),
         patch("repomgr.manager.render_push_result"),
     ):
@@ -174,15 +176,27 @@ class TestPushAll:
 
         push_mock.assert_not_called()
 
-    def test_skips_no_upstream(self, tmp_path: Path) -> None:
-        """A branch with no upstream is skipped."""
+    def test_skips_no_upstream_nothing_to_push(self, tmp_path: Path) -> None:
+        """A no-upstream branch with no local-only commits is skipped."""
         repo = _make_repo("local-only", tmp_path)
         config = _make_config([repo], tmp_path)
 
-        with _push_patches(upstream=None) as push_mock:
+        with _push_patches(upstream=None, unpushed=False) as push_mock:
             push_all(config)
 
         push_mock.assert_not_called()
+
+    def test_publishes_never_pushed_branch(self, tmp_path: Path) -> None:
+        """A no-upstream branch with local commits is published with tracking."""
+        repo = _make_repo("wip", tmp_path)
+        config = _make_config([repo], tmp_path)
+
+        with _push_patches(
+            branch="feature/wip", upstream=None, unpushed=True
+        ) as push_mock:
+            push_all(config)
+
+        push_mock.assert_called_once_with(repo.path, "feature/wip", set_upstream=True)
 
     def test_skips_not_on_disk(self, tmp_path: Path) -> None:
         """A repo missing on disk is skipped without touching git."""
@@ -597,6 +611,52 @@ class TestStatusAll:
 
         rows = render_mock.call_args[0][0]
         assert rows[0].is_behind is True
+
+    def test_status_all_unpushed_branch_is_red(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """A never-pushed branch (no upstream, local commits) is RED."""
+        repo = _make_repo("wip-repo", tmp_path)
+        config = _make_config([repo], tmp_path)
+        store = StateStore(tmp_path / "repos.state.json")
+
+        render_mock = MagicMock()
+
+        with (
+            patch("repomgr.manager.git.current_branch", return_value="feature/wip"),
+            patch("repomgr.manager.git.upstream_branch", return_value=None),
+            patch("repomgr.manager.git.is_clean", return_value=True),
+            patch("repomgr.manager.git.has_unpushed_commits", return_value=True),
+            patch("repomgr.manager.render_status", render_mock),
+        ):
+            status_all(config, store, dep_graph={})
+
+        rows = render_mock.call_args[0][0]
+        assert rows[0].health.status == HealthStatus.RED
+        assert "unpushed commits (branch not on remote)" in rows[0].health.reasons
+
+    def test_status_all_detached_head_skips_unpushed_check(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Detached HEAD does not trigger the unpushed-commits probe."""
+        repo = _make_repo("detached-repo", tmp_path)
+        config = _make_config([repo], tmp_path)
+        store = StateStore(tmp_path / "repos.state.json")
+
+        unpushed_mock = MagicMock(return_value=True)
+
+        with (
+            patch("repomgr.manager.git.current_branch", return_value="HEAD"),
+            patch("repomgr.manager.git.upstream_branch", return_value=None),
+            patch("repomgr.manager.git.is_clean", return_value=True),
+            patch("repomgr.manager.git.has_unpushed_commits", unpushed_mock),
+            patch("repomgr.manager.render_status"),
+        ):
+            status_all(config, store, dep_graph={})
+
+        unpushed_mock.assert_not_called()
 
     def test_status_all_marks_private_rows(
         self,

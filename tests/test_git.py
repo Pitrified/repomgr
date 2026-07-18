@@ -18,6 +18,7 @@ from repomgr.git import fast_forward
 from repomgr.git import fetch
 from repomgr.git import get_main_sha
 from repomgr.git import has_diverged
+from repomgr.git import has_unpushed_commits
 from repomgr.git import is_ahead_of_remote
 from repomgr.git import is_behind_remote
 from repomgr.git import is_clean
@@ -409,6 +410,65 @@ def test_has_diverged(tmp_path: Path, git_repo_with_remote: tuple[Path, Path]) -
 
     fetch(local)
     assert has_diverged(local) is True
+
+
+# ---------------------------------------------------------------------------
+# has_unpushed_commits
+# ---------------------------------------------------------------------------
+
+
+def test_has_unpushed_commits_false_when_synced(
+    git_repo_with_remote: tuple[Path, Path],
+) -> None:
+    """Return False when the branch tip is already on the remote."""
+    local, _bare = git_repo_with_remote
+    assert has_unpushed_commits(local, "main") is False
+
+
+def test_has_unpushed_commits_true_on_never_pushed_branch(
+    git_repo_with_remote: tuple[Path, Path],
+) -> None:
+    """Return True for a new local branch that has never been pushed.
+
+    The branch has no upstream, so ``is_ahead_of_remote`` cannot fire, but its
+    commit exists on no remote - exactly the case ``has_unpushed_commits`` covers.
+    """
+    local, _bare = git_repo_with_remote
+    create_branch(local, "feature/new")
+    (local / "wip.txt").write_text("wip", encoding="utf-8")
+    commit(local, "wip commit", [local / "wip.txt"])
+
+    assert upstream_branch(local) is None
+    assert has_unpushed_commits(local, "feature/new") is True
+
+
+def test_has_unpushed_commits_false_branch_at_pushed_tip(
+    git_repo_with_remote: tuple[Path, Path],
+) -> None:
+    """Return False for a new branch pointing at an already-pushed commit."""
+    local, _bare = git_repo_with_remote
+    create_branch(local, "feature/empty")
+    assert has_unpushed_commits(local, "feature/empty") is False
+
+
+# ---------------------------------------------------------------------------
+# push --set-upstream
+# ---------------------------------------------------------------------------
+
+
+def test_push_set_upstream_publishes_branch(
+    git_repo_with_remote: tuple[Path, Path],
+) -> None:
+    """push(set_upstream=True) publishes a never-pushed branch and tracks it."""
+    local, _bare = git_repo_with_remote
+    create_branch(local, "feature/publish")
+    (local / "pub.txt").write_text("pub", encoding="utf-8")
+    commit(local, "publish commit", [local / "pub.txt"])
+
+    push(local, "feature/publish", set_upstream=True)
+
+    assert upstream_branch(local) == "origin/feature/publish"
+    assert has_unpushed_commits(local, "feature/publish") is False
 
 
 # ---------------------------------------------------------------------------

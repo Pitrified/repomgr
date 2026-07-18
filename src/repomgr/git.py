@@ -209,6 +209,29 @@ def is_ahead_of_remote(
     return int(result.stdout.strip()) > 0
 
 
+def has_unpushed_commits(cwd: Path, branch: str = "main") -> bool:
+    """Return ``True`` if *branch* has commits that exist on no remote.
+
+    Unlike ``is_ahead_of_remote`` this needs no configured upstream: it counts
+    commits reachable from *branch* but from none of the remote-tracking refs
+    (``git rev-list <branch> --not --remotes``).  This catches a local branch
+    that was never pushed - it has no upstream, so the ahead/behind comparison
+    cannot fire, yet its commits live only on disk.
+
+    Args:
+        cwd: Root of the git repository.
+        branch: Local branch name to check (default ``"main"``).
+
+    Returns:
+        ``True`` if the branch has at least one commit not present on any remote.
+
+    Raises:
+        GitError: If the directory is not a git repository or the ref is missing.
+    """
+    result = _run_git(cwd, "rev-list", "--count", branch, "--not", "--remotes")
+    return int(result.stdout.strip()) > 0
+
+
 def has_diverged(
     cwd: Path, branch: str = "main", upstream: str | None = None
 ) -> bool:
@@ -552,17 +575,24 @@ def commit(cwd: Path, message: str, paths: list[Path]) -> None:
     _run_git(cwd, "commit", "-m", message)
 
 
-def push(cwd: Path, branch: str) -> None:
+def push(cwd: Path, branch: str, *, set_upstream: bool = False) -> None:
     """Push a local branch to ``origin``.
 
     Args:
         cwd: Root of the git repository.
         branch: Branch name to push.
+        set_upstream: When ``True``, pass ``--set-upstream`` so a branch that
+            has no remote counterpart yet is published and starts tracking
+            ``origin/<branch>`` (used when publishing a never-pushed branch).
 
     Raises:
         GitError: If the push fails (e.g. not fast-forward, no access).
     """
-    _run_git(cwd, "push", "origin", branch)
+    args = ["push"]
+    if set_upstream:
+        args.append("--set-upstream")
+    args.extend(["origin", branch])
+    _run_git(cwd, *args)
 
 
 # ---------------------------------------------------------------------------

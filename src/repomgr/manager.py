@@ -168,10 +168,13 @@ def push_all(
 
     1. Skips with a warning if the local clone is missing.
     2. Resolves the current branch and its upstream; skips (logged) a detached
-       HEAD or an upstream-less branch (nothing to push to).
-    3. Skips repos that are not ahead of their upstream.
-    4. Skips (with a warning) a diverged branch - pushing it would need a force
-       or a rebase, which is left to the user.
+       HEAD (nothing to push).
+    3. A branch with no upstream is published with ``--set-upstream`` when it has
+       local-only commits, so a never-pushed branch reaches the remote; a
+       no-upstream branch with nothing local is skipped.
+    4. For a tracked branch, skips repos that are not ahead of their upstream,
+       and skips (with a warning) a diverged branch - pushing it would need a
+       force or a rebase, which is left to the user.
     5. Pushes the branch to ``origin`` and renders the result.
 
     Any ``GitError`` for a single repo (including an auth failure on a host
@@ -189,9 +192,19 @@ def push_all(
 
         try:
             branch = git.current_branch(repo.path)
+            if branch == "HEAD":
+                lg.info("skipping {} - detached HEAD, nothing to push", repo.name)
+                continue
+
             upstream = git.upstream_branch(repo.path)
-            if branch == "HEAD" or upstream is None:
-                lg.info("skipping {} - no upstream to push to", repo.name)
+            if upstream is None:
+                # Never-pushed branch: publish it (with tracking) only if it has
+                # local-only commits; otherwise there is nothing to send.
+                if not git.has_unpushed_commits(repo.path, branch):
+                    lg.debug("{} - no upstream and nothing to push", repo.name)
+                    continue
+                git.push(repo.path, branch, set_upstream=True)
+                render_push_result(repo.name, success=True)
                 continue
 
             if not git.is_ahead_of_remote(repo.path, branch, upstream):
@@ -262,10 +275,15 @@ def status_all(
             branch = git.current_branch(repo.path)
             upstream = git.upstream_branch(repo.path)
             clean = git.is_clean(repo.path)
+            unpushed = False
             if upstream is None:
                 # No upstream (purely local branch or detached HEAD): there is
                 # nothing to compare against, so behind/ahead are both false.
+                # A never-pushed branch still has local-only commits, though -
+                # detect them against all remotes so the work is not invisible.
                 behind = ahead = False
+                if branch != "HEAD":
+                    unpushed = git.has_unpushed_commits(repo.path, branch)
             else:
                 behind = git.is_behind_remote(repo.path, branch, upstream)
                 ahead = git.is_ahead_of_remote(repo.path, branch, upstream)
@@ -285,6 +303,7 @@ def status_all(
                 is_behind=behind,
                 is_ahead=ahead,
                 has_diverged=diverged,
+                has_unpushed_commits=unpushed,
                 has_unreleased_commits=unreleased,
             )
 

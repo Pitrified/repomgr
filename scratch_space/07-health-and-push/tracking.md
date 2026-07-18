@@ -59,3 +59,13 @@ Append-only. Newest at the bottom.
   `push` command section; manager.md `push_all`; cli.md + index.md). Full suite
   239 passed, ruff clean, pyright 0, `mkdocs build --strict` ok. Live `status` on
   the box confirms the `H` column (llm-core/kit-hub=O, lang-tools=Y). Feature complete.
+- 2026-07-18 : bugfix (user-reported) - a never-pushed branch has no upstream, so
+  ahead/behind were both False and the repo showed only YELLOW "on branch X"
+  instead of RED, hiding local-only commits. Added `git.has_unpushed_commits`
+  (`rev-list <branch> --not --remotes`); `status_all` probes it when upstream is
+  None and branch != HEAD -> new `LiveRepoStatus.has_unpushed_commits` -> RED
+  reason "unpushed commits (branch not on remote)". For coherence (a RED that
+  `push` can fix) `push_all` now publishes such a branch via `git.push(...,
+  set_upstream=True)`, and `git.push` gained a `set_upstream` flag. Added git +
+  health + manager tests (247 passed, ruff/pyright clean); live `status` now shows
+  repomgr=R on its unpushed branch. Docs updated (user-guide, manager.md).

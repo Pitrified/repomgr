@@ -33,6 +33,7 @@ def _live(
     is_behind: bool = False,
     is_ahead: bool = False,
     has_diverged: bool = False,
+    has_unpushed_commits: bool = False,
     has_unreleased_commits: bool = False,
 ) -> LiveRepoStatus:
     return LiveRepoStatus(
@@ -42,6 +43,7 @@ def _live(
         is_behind=is_behind,
         is_ahead=is_ahead,
         has_diverged=has_diverged,
+        has_unpushed_commits=has_unpushed_commits,
         has_unreleased_commits=has_unreleased_commits,
     )
 
@@ -114,6 +116,14 @@ def test_red_ahead() -> None:
     report = compute_health(_make_state(), _live(is_ahead=True))
     assert report.status == HealthStatus.RED
     assert "ahead of upstream (unpushed commits)" in report.reasons
+
+
+def test_red_unpushed_no_upstream() -> None:
+    """A never-pushed branch (no upstream, local commits) is RED."""
+    live = _live(branch="feature/wip", has_unpushed_commits=True)
+    report = compute_health(_make_state(), live)
+    assert report.status == HealthStatus.RED
+    assert "unpushed commits (branch not on remote)" in report.reasons
 
 
 # ---------------------------------------------------------------------------
